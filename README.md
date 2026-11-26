@@ -781,8 +781,10 @@ Changing the shared login or certificate choice invalidates every referring
 connection; no passwords are duplicated per tool. Existing skill-specific entries
 are preserved and may be explicitly imported into a reusable target.
 
-This branch also adds **Settings → My credentials**, with per-user encrypted
-storage and fields declared by reviewed, enabled skills. Missing fields are
+**Settings → My credentials → New credential** supports username/password,
+API keys, bearer tokens, SSH private keys, OAuth client credentials, client
+certificates and other secrets, with a name, site/app and description. Secrets
+are encrypted per user and never read back. Missing fields declared by skills are
 shown automatically; users can save, replace or delete their own values without
 putting them in chat. **Settings → My connections** adds an opt-in
 read-only pilot for GitHub repository summaries and Redfish system status. A
@@ -807,6 +809,12 @@ Do not restart active work to enable it elsewhere. Existing installations keep c
 an administrator installs the dependency and enforces administrator-only access
 to the shared Advanced console. See the [credential setup and activation guide](docs/user-credentials.md)
 for the declaration format, isolation limits and installation steps.
+The opt-in `PRIME_CONNECTION_DISCOVERY_ENABLED=1` setting on auth/API/broker lets
+new eligible tasks find likely credential metadata and display an owner approval
+prompt. Approval creates a connection for that running task, or its project for
+24 hours, without exposing secrets. GitHub tokens and BMC logins have reviewed
+mappings; other authentication types remain storage-only until an adapter exists.
+See [discovery and approval](docs/user-credentials.md#agent-discovery-and-approval).
 See [read-only connections](docs/connections.md) for supported operations,
 restrictions, task revocation, tests and the separate idle-window activation plan.
 Installed bundled BMC requirements are visible to all users; each user saves

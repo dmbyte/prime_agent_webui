@@ -1,5 +1,80 @@
 # Per-user target and skill credentials
 
+## Create a credential without an installed skill
+
+Open **Settings → My credentials → New credential**. Enter a name, **Site / app /
+host**, and **Description of site / app / purpose**, then choose username/password,
+API key, bearer/access token, SSH private key (optional username/passphrase), OAuth
+client ID/secret, client certificate/private key, or other secret. Multiline key
+and certificate text is preserved. Storage does not validate a key against a
+server, perform OAuth sign-in/refresh, or configure a cloud inference provider.
+
+Names, site and descriptions are owner-visible metadata used for agent matching;
+never put secrets in them. All authentication fields, including usernames and
+client IDs, are encrypted and never returned to the browser/model. Blank fields
+on edit retain values; optional saved fields have an explicit clear checkbox.
+Authentication type cannot be changed in place: create a new entry instead.
+There are at most 64 general entries per user, 8192 UTF-8 bytes per secret field,
+80 characters per name, 300 per site/app and 500 per description. Existing
+skill-specific and reusable BMC entries remain intact. BMC targets also have an
+editable description. Delete removes the local entry and revokes its connections,
+not the credential at the remote provider or in backups.
+
+## Agent discovery and approval
+
+With `PRIME_CONNECTION_DISCOVERY_ENABLED=1` on auth, dashboard API and connection
+broker, eligible newly started tasks can search their owner's metadata by site,
+app or purpose and authentication type. They receive up to five likely matches
+and compatible reviewed requirements, **never secret values**. Private project
+requirements from another project are excluded. User-wide general entries can
+be matched from that user's eligible tasks. Matching is lexical, not proof that
+a login is valid; ambiguous targets require clarification.
+
+The agent requests a specific credential/requirement pair. A **Review credential
+access** notice appears in the WebUI (within about ten seconds while visible);
+**Settings → My connections** shows the name, destination, tool operations,
+transport, saved certificate exception, IPMI cipher and expiry. Only the signed-in
+owner can approve or deny with session-bound CSRF protection. The default is
+**this running task only**; an owned project can instead be approved for **24
+hours**. This is not a persistent whole-chat scope. No automatic user-wide grant.
+
+Approval creates the connection and unlocks it for that requesting task without
+a restart. Other already-running tasks gain nothing; new eligible tasks can use
+a project grant. Permission does not execute a remote operation and does not
+approve console input, media/boot/power changes, publishing, trading or cloud
+data sharing. Exact-action gates still apply. The agent must report pending
+access and use the bounded `wait_for_access` helper to keep the task alive during
+review (up to ten minutes, five-second status checks, no repeated inference).
+Ending the task invalidates its request. Resuming an already-ended task or
+notification delivery outside an open WebUI is not implemented.
+
+Requests expire after at most ten minutes and bind task capability, credential
+revision, reviewed requirement, endpoint and compatibility settings. Rotation,
+deletion, disabled skills/accounts, changed scope or stopped/restarted tasks
+invalidate access. Denied/expired requests do not create connections. A crash
+while creating leaves a retained `creating` state, not an automatic retry; the
+owner must inspect the connection list. Records share the protected approval
+directory using a separate namespace. The broker can propose but only the auth
+service creates connections. No credential contents enter those records.
+
+Currently connectable general entries:
+
+- API key or bearer token with site exactly `github.com`, `api.github.com`,
+  `https://github.com` or `https://api.github.com`: reviewed GitHub read-only adapter.
+- Username/password with site an exact private IPv4 HTTPS origin on port 443:
+  existing reviewed BMC adapters. Use reusable BMC targets for the explicit legacy
+  IPMI cipher choice. Certificate exceptions remain owner-selected; an HTTP
+  approval proposes Direct trusted broker if the saved exception requires it.
+- SSH keys, OAuth client credentials, client certificates and other secrets:
+  searchable encrypted storage, **integration pending**. No arbitrary SSH,
+  generic website-login or raw secret-injection adapter is added by this feature.
+
+An enabled reviewed skill requirement and compatible task/network policy are
+still required. A guessed service name cannot send a token to another host.
+The [lazy helper reference](../deploy/spark/prime/skills/prime-workflows/references/credentials.md)
+documents discovery, retained requests and status calls. Metadata stays local;
+credential discovery is not authorization to forward it to cloud providers.
+
 ## Reusable target logins
 
 **Settings → My credentials → Add reusable BMC target** stores a named HTTPS
@@ -199,7 +274,38 @@ no-training approval policy. OAuth login/refresh and credential sharing are
 follow-up work; multiple separately scoped named connections are supported. The
 read-only connection pilot is activated separately, never by saving credentials.
 Credential replacement/deletion invalidates its existing connections; resave the
-connection to consent to the new credential revision, then start a new task.
+connection to consent to the new credential revision, then start a new task (or
+explicitly approve a fresh compatible access request in a discovery-enabled task).
+
+### Activating credential discovery on an existing installation
+
+General credential creation uses the existing credential feature gate. Discovery
+is a separate opt-in, off by default. Stage matched `auth.py`,
+`skill_credentials.py`, `connections.py`, `connection_access.py`,
+`connection_approvals.py`, `connection_sessions.py` and `credentials.js`; publish
+the JS asset, managed policy and updated shared skills. Normal installers/updaters
+copy these files; they do not automatically enable discovery or migrate secrets.
+Keep previous source/static/policy/registry pointers for rollback.
+
+After the base connection runtime and protected approval directory from
+[private connections](connection-extensions.md) are configured, add to **auth,
+dashboard API and connection broker** user service drop-ins:
+
+```ini
+[Service]
+Environment=PRIME_CONNECTION_DISCOVERY_ENABLED=1
+```
+
+The broker uses its existing `ReadWritePaths=%h/.config/prime-agent/connection-approvals`
+exception. Do not give it vault/connection-store write access or give tasks access
+to any host credential directory. Activate/restart the three matched services
+only with exclusive maintenance admission and all-user task/sandbox/model idle
+checks. No model/gateway restart, image rebuild or new upstream authentication
+is required. Existing in-flight capabilities never gain discovery retroactively.
+Disabling discovery blocks new proposals/current-task additions; it does not
+delete already approved project connections. Revoke those explicitly in Settings.
+Rollback matched source/assets/policy while idle; preserve newer vault data and
+approval records. Older UI versions cannot edit general entries.
 
 ## Verification
 

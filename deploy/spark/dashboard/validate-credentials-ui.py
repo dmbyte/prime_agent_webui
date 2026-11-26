@@ -11,6 +11,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from unittest import mock
 from playwright.sync_api import sync_playwright
 import skill_credentials
 import connections
@@ -205,6 +206,50 @@ def main():
                     data = alice.evaluate("async()=>await (await fetch('/auth/connections')).json()")
                     assert all(r['status'] == 'unavailable' for r in data['connections'])
                     print('PASS: one saved target, three separate tool grants, installation transport and exact-action denial, shared TLS setting, rotation revokes all, no secret readback or cross-user access')
+                    # General entries and real owner approval, still no upstream requests.
+                    new = alice.locator('#newCredential')
+                    new.locator('summary').click()
+                    new.get_by_label('Credential name', exact=True).fill('GitHub browser fixture')
+                    new.get_by_label('Site / app / host', exact=True).fill('github.com')
+                    new.get_by_label('Description of site / app / purpose', exact=True).fill('Repository testing')
+                    new.get_by_label('Authentication type', exact=True).select_option('api-key')
+                    new.get_by_label('API key', exact=True).fill('SYNTHETIC_GENERAL_API')
+                    new.get_by_role('button', name='Create credential', exact=True).click()
+                    alice.get_by_text('Saved credential · GitHub browser fixture', exact=True).wait_for()
+                    entry = next(r for r in manager.vault.view('alice', []) if r.get('kind') == 'credential')
+                    assert entry['description'] == 'Repository testing'
+                    assert 'SYNTHETIC_GENERAL_API' not in alice.content()
+                    new = alice.locator('#newCredential'); new.locator('summary').click()
+                    new.get_by_label('Credential name', exact=True).fill('Private key fixture')
+                    new.get_by_label('Authentication type', exact=True).select_option('ssh-key')
+                    new.get_by_label('Private key', exact=True).fill('SYNTHETIC_KEY\nline2\n')
+                    new.get_by_role('button', name='Create credential', exact=True).click()
+                    alice.get_by_text('Saved credential · Private key fixture', exact=True).wait_for()
+                    assert 'SYNTHETIC_KEY' not in alice.content()
+                    assert all('SYNTHETIC_GENERAL_API' not in p.read_text(errors='ignore') for p in (home/'skill-vault').iterdir())
+                    skill_credentials._write(home/'web-auth.json', json.dumps({'users':{'alice':{'enabled':True},'bob':{'enabled':True}}}).encode())
+                    with mock.patch.dict(os.environ, {'PRIME_CONNECTIONS_ENABLED':'1', 'PRIME_CONNECTION_DISCOVERY_ENABLED':'1'}), mock.patch.object(connections, 'process_identity', return_value='fixture-live-process'):
+                        token = manager.issue('alice', task_id, project_id, {'profile':'network-operations','networkMode':'full','executionMode':'task','role':'user'})
+                        matches = manager.dispatch(dict(action='discover', token=token, arguments={'query':'github.com','authType':'api-key'}), 'alice')['candidates']
+                        match = next(r for r in matches if r['credentialKey'] == entry['key'])
+                        pending = manager.dispatch(dict(action='request-access', token=token,
+                            arguments={'requestId':'f'*32,'credentialKey':entry['key'],'requirementKey':match['requirements'][0]['key']}), 'alice')['accessRequest']
+                        decision = dict(action='decide-access', id=pending['id'], approve=True, scope='task')
+                        assert bob.evaluate("async body=>(await fetch('/auth/connections',{method:'POST',headers:{'Content-Type':'application/json','X-Prime-CSRF':'bob-csrf'},body:JSON.stringify(body)})).status", decision) == 400
+                        assert alice.evaluate("async body=>(await fetch('/auth/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status", decision) == 403
+                        alice.get_by_role('button', name='Review credential access (1)', exact=True).wait_for(timeout=15000)
+                        alice.get_by_role('button', name='Review credential access (1)', exact=True).click()
+                        alice.get_by_role('button', name='Approve credential access', exact=True).wait_for()
+                        assert alice.get_by_label('Credential access scope', exact=True).input_value() == 'task'
+                        alice.get_by_role('button', name='Approve credential access', exact=True).click()
+                        alice.get_by_role('button', name='Approve credential access', exact=True).wait_for(state='detached')
+                        receipt = manager.dispatch(dict(action='access-status', token=token, arguments={'requestId':'f'*32}), 'alice')['accessRequest']
+                        assert receipt['state'] == 'approved'
+                        assert receipt['connectionId'] in [r['id'] for r in manager.dispatch(dict(action='list',token=token), 'alice')['connections']]
+                        assert manager.store._load('alice')[receipt['connectionId']]['taskId'] == task_id
+                        assert not manager.view('bob')['credentialAccessRequests']
+                    assert 'SYNTHETIC_GENERAL_API' not in alice.content()
+                    print('PASS: general API/private-key entries, metadata matching, visible owner prompt, CSRF/isolation and live-task approved connection without secret readback')
                 finally: browser.close()
         finally:
             server.shutdown(); server.server_close(); worker.join()

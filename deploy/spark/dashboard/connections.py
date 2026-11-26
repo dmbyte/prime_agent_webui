@@ -97,6 +97,26 @@ def console_adapters():
     return selected
 
 
+def source_values(key, record, req):
+    """Explicit reviewed mappings; never send a general secret to a guessed host."""
+    values = record.get('values', {})
+    if key == req['key']:
+        return values
+    if record.get('kind') == 'bmc-target' and req['adapter'] in credentials.BMC_ADAPTERS:
+        return values
+    if record.get('kind') == 'credential':
+        site = record.get('site', '')
+        if req['adapter'] == 'github-readonly' and record.get('authType') in ('api-key', 'bearer-token'):
+            if site in ('github.com', 'api.github.com', 'https://github.com', 'https://api.github.com'):
+                return {'token': values.get('apiKey') or values.get('token', '')}
+        if req['adapter'] in credentials.BMC_ADAPTERS and record.get('authType') == 'password':
+            try:
+                return dict(values, endpoint=endpoint(site))
+            except ValueError:
+                pass
+    return None
+
+
 class Connections:
     def __init__(self, root=None, home=None):
         self.root = Path(root or configuration_root())
@@ -115,7 +135,7 @@ class Connections:
     def requirements(self, owner):
         return credentials.catalog(owner, self.home)
 
-    def eligible(self, owner, row, project_id=None):
+    def eligible(self, owner, row, project_id=None, task_id=None):
         req = next((r for r in self.requirements(owner) if r['key'] == row.get('requirementKey', row['credentialKey'])
                     and r.get('adapter') == row['adapter']), None)
         if not req or not row['enabled'] or row['expiresAt'] <= time.time():
@@ -123,9 +143,13 @@ class Connections:
         stored = self.vault._load(owner).get(row['credentialKey'], {})
         if not stored or stored.get('revision', stored.get('updatedAt')) != row['credentialRevision']:
             return False
-        if row['credentialKey'] != req['key'] and (stored.get('kind') != 'bmc-target' or req['adapter'] not in credentials.BMC_ADAPTERS):
+        values = source_values(row['credentialKey'], stored, req)
+        if values is None:
             return False
-        if stored.get('kind') == 'bmc-target' and stored.get('values', {}).get('endpoint') != row['endpoint']:
+        if req['adapter'] in credentials.BMC_ADAPTERS and values.get('endpoint') != row['endpoint']:
+            return False
+        if row.get('taskId') and (row['taskId'] != task_id or
+                self.metadata().get('tasks', {}).get(task_id, {}).get('status') != 'running'):
             return False
         if row['projectId'] and row['projectId'] != project_id:
             return False
@@ -135,11 +159,12 @@ class Connections:
 
     def view(self, owner):
         from connection_approvals import Approvals
+        from connection_access import AccessRequests
         rows = self.store._load(owner)
         requirements = self.requirements(owner)
         saved = self.vault._load(owner)
         return {'connections': [dict(row, id=key,
-                    status='ready' if self.eligible(owner, row, row['projectId']) and row['credentialKey'] in saved else 'unavailable',
+                    status='ready' if self.eligible(owner, row, row['projectId'], row.get('taskId')) and row['credentialKey'] in saved else 'unavailable',
                     operations=ADAPTERS[row['adapter']]) for key, row in rows.items()],
                 'requirements': [dict(key=r['key'], label=r['label'], skillName=r['skillName'], adapter=r['adapter'],
                                       saved=r['key'] in saved, projectId=r.get('projectId'))
@@ -147,12 +172,18 @@ class Connections:
                 'credentials': ([dict(key=key, label=record['label'], kind='bmc-target', endpoint=record['values']['endpoint'],
                                       adapters=sorted(credentials.BMC_ADAPTERS))
                                  for key, record in saved.items() if record.get('kind') == 'bmc-target'] +
+                                [dict(key=key, label=record['label'], kind='credential',
+                                      endpoint=record.get('site', '') if record.get('authType') == 'password' else '',
+                                      adapters=[r['adapter'] for r in requirements if r.get('adapter') in ADAPTERS and source_values(key, record, r) is not None])
+                                 for key, record in saved.items() if record.get('kind') == 'credential'] +
                                 [dict(key=r['key'], label=r['skillName']+' · '+r['label'], kind='legacy',
                                       adapters=[r['adapter']], requirementKey=r['key'])
                                  for r in requirements if r.get('adapter') in ADAPTERS and r['key'] in saved]),
                 'projects': [{'id': key, 'name': row.get('name', key)} for key, row in self.metadata().get('projects', {}).items()
                              if row.get('owner') == owner],
                 'runtimeEnabled': os.environ.get('PRIME_CONNECTIONS_ENABLED') == '1',
+                'credentialDiscoveryEnabled': os.environ.get('PRIME_CONNECTION_DISCOVERY_ENABLED') == '1',
+                'credentialAccessRequests': AccessRequests(self).pending(owner),
                 'bmcWriteRuntimeEnabled': os.environ.get('PRIME_CONNECTION_BMC_WRITES_ENABLED') == '1',
                 'consoleRuntimeEnabled': os.environ.get('PRIME_CONNECTION_CONSOLES_ENABLED') == '1',
                 'consoleAdapters': sorted(console_adapters()),
@@ -162,19 +193,26 @@ class Connections:
                                          name=rows.get(pending['connection'], {}).get('name'))
                                      for pending in Approvals(self.root).pending(owner)]}
 
-    def change(self, owner, body):
+    def change(self, owner, body, *, requested_id=None):
+        if isinstance(body, dict) and body.get('action') == 'decide-access':
+            from connection_access import AccessRequests
+            if set(body) != {'action', 'id', 'approve', 'scope'}:
+                raise ValueError('Invalid credential access approval')
+            return AccessRequests(self).decide(owner, body['id'], body['approve'], body['scope'])
         if isinstance(body, dict) and body.get('action') == 'decide-console':
             from connection_approvals import Approvals
             if set(body) != {'action', 'id', 'approve'}:
                 raise ValueError('Invalid console approval')
             return Approvals(self.root).decide(owner, body['id'], body['approve'], self)
-        if not isinstance(body, dict) or set(body) - {'action', 'id', 'name', 'credentialKey', 'requirementKey', 'projectId', 'endpoint', 'expiresAt', 'enabled', 'httpTransport'}:
+        if not isinstance(body, dict) or set(body) - {'action', 'id', 'name', 'credentialKey', 'requirementKey', 'projectId', 'taskId', 'endpoint', 'expiresAt', 'enabled', 'httpTransport'}:
             raise ValueError('Invalid connection request')
-        key = body.get('id') or 'c_' + secrets.token_hex(16)
+        key = requested_id or body.get('id') or 'c_' + secrets.token_hex(16)
         if not isinstance(key, str) or not CONNECTION.fullmatch(key):
             raise ValueError('Invalid connection reference')
         with credentials.LOCK:
             rows = self.store._load(owner)
+            if requested_id and (requested_id in rows or body.get('id') or body.get('action') != 'save'):
+                raise ValueError('Requested connection identity already used')
             if body.get('action') == 'delete':
                 if key not in rows:
                     raise ValueError('Connection not found')
@@ -207,16 +245,21 @@ class Connections:
                 if not isinstance(credential_key, str):
                     raise ValueError('Select a saved credential')
                 record = self.vault._load(owner).get(credential_key, {})
-                if credential_key != req['key'] and (record.get('kind') != 'bmc-target' or req['adapter'] not in credentials.BMC_ADAPTERS):
+                stored = source_values(credential_key, record, req)
+                if stored is None:
                     raise ValueError('Saved credential is not compatible with this requirement')
-                stored = record.get('values', {})
                 if any(not stored.get(f['id']) for f in req['fields'] if f['required']):
                     raise ValueError('Save the required credentials first')
                 target = ('https://api.github.com' if req['adapter'] == 'github-readonly' else
-                          endpoint(body.get('endpoint') or (stored.get('endpoint') if record.get('kind') == 'bmc-target' else None)))
+                          endpoint(body.get('endpoint') or stored.get('endpoint')))
                 if req['adapter'] != 'github-readonly' and endpoint(stored.get('endpoint')) != target:
                     raise ValueError('Approved endpoint must match the saved credential endpoint')
-                rows[key] = dict(name=name.strip(), credentialKey=credential_key, requirementKey=req['key'], adapter=req['adapter'], projectId=project_id, httpTransport=http_transport,
+                task_id = body.get('taskId') or None
+                if task_id:
+                    task = self.metadata().get('tasks', {}).get(task_id, {}) if isinstance(task_id, str) else {}
+                    if not isinstance(task_id, str) or not TASK.fullmatch(task_id) or task.get('owner') != owner or task.get('status') != 'running' or task.get('projectId') != project_id:
+                        raise ValueError('Active task not available')
+                rows[key] = dict(name=name.strip(), credentialKey=credential_key, requirementKey=req['key'], adapter=req['adapter'], projectId=project_id, taskId=task_id, httpTransport=http_transport,
                                  endpoint=target, expiresAt=expiry, enabled=body.get('enabled', True), revision=secrets.token_hex(16),
                                  credentialRevision=record.get('revision', record.get('updatedAt')))
             else:
@@ -240,12 +283,14 @@ class Connections:
         if not isinstance(task_id, str) or not TASK.fullmatch(task_id):
             raise ValueError('Invalid task identity')
         rows = {key: row['revision'] for key, row in self.store._load(owner).items()
-                if self.eligible(owner, row, project_id) and permitted(row, authorization)}
-        if not rows:
+                if self.eligible(owner, row, project_id, task_id) and permitted(row, authorization)}
+        discovery = os.environ.get('PRIME_CONNECTION_DISCOVERY_ENABLED') == '1' and any(
+            permitted({'adapter': adapter, 'httpTransport': 'direct'}, authorization) for adapter in ADAPTERS)
+        if not rows and not discovery:
             return None
         secret = secrets.token_hex(32)
         ceiling = {'user': 30, 'power_user': 120, 'admin': 90*24*60}.get(authorization.get('role'), 30)
-        claim = dict(owner=owner, taskId=task_id, projectId=project_id, connections=rows,
+        claim = dict(owner=owner, taskId=task_id, projectId=project_id, connections=rows, discovery=discovery,
                      issuerPid=os.getpid(), issuerIdentity=process_identity(os.getpid()),
                      authorization={key: authorization.get(key) for key in ('profile', 'networkMode', 'executionMode')},
                      expiresAt=time.time()+ceiling*60, digest=hashlib.sha256(secret.encode()).hexdigest())
@@ -285,15 +330,39 @@ class Connections:
             raise PermissionError('Task is no longer active')
         return claim
 
+    def active_claim(self, owner, task_id):
+        if not isinstance(task_id, str) or not TASK.fullmatch(task_id):
+            raise PermissionError('Invalid task identity')
+        directory = self.root/'connection-capabilities'
+        credentials._private(directory, directory=True)
+        claim = json.loads(credentials._read(directory/(task_id+'.json')))
+        # Same liveness checks as verify(), without exposing or recovering a token.
+        if (claim['owner'] != owner or claim['taskId'] != task_id or claim['expiresAt'] <= time.time()
+                or process_identity(claim['issuerPid']) != claim['issuerIdentity']):
+            raise PermissionError('Task connection grant denied')
+        account = json.loads(credentials._read(self.auth_path)).get('users', {}).get(owner, {})
+        task = self.metadata().get('tasks', {}).get(task_id, {})
+        if (not account or not account.get('enabled', True) or task.get('owner') != owner or
+                task.get('status') != 'running' or task.get('projectId') != claim['projectId']):
+            raise PermissionError('Task is no longer active')
+        return claim
+
     def dispatch(self, request, expected_owner, transport=None, write_transport=None):
         if os.environ.get('PRIME_CONNECTIONS_ENABLED') != '1':
             raise PermissionError('Connections are not activated')
         if not isinstance(request, dict) or set(request) - {'token', 'action', 'connection', 'operation', 'arguments'}:
             raise ValueError('Invalid connection operation')
         claim = self.verify(request.get('token'), expected_owner)
+        from connection_access import AccessRequests
+        access = AccessRequests(self)
+        if request.get('action') in ('discover', 'request-access', 'access-status'):
+            if set(request) - {'token', 'action', 'arguments'}:
+                raise ValueError('Invalid credential discovery request')
+            return access.dispatch(expected_owner, claim, request['action'], request.get('arguments', {}))
         rows = self.store._load(expected_owner)
-        allowed = {key: row for key, row in rows.items() if claim['connections'].get(key) == row['revision']
-                   and self.eligible(expected_owner, row, claim['projectId']) and permitted(row, claim['authorization'])}
+        revisions = dict(claim['connections'], **access.approved(owner=expected_owner, claim=claim))
+        allowed = {key: row for key, row in rows.items() if revisions.get(key) == row['revision']
+                   and self.eligible(expected_owner, row, claim['projectId'], claim['taskId']) and permitted(row, claim['authorization'])}
         if request.get('action') == 'list':
             return {'connections': [dict(id=key, name=row['name'], operations=ADAPTERS[row['adapter']]) for key, row in allowed.items()]}
         row = allowed.get(request.get('connection'))
@@ -302,13 +371,14 @@ class Connections:
         record = self.vault._load(expected_owner).get(row['credentialKey'], {})
         if record.get('revision', record.get('updatedAt')) != row['credentialRevision']:
             raise PermissionError('Saved credentials changed; renew this connection')
-        values = record.get('values', {})
+        req = next(r for r in self.requirements(expected_owner) if r['key'] == row.get('requirementKey', row['credentialKey']))
+        values = source_values(row['credentialKey'], record, req)
         ignore_certificate_errors = record.get('ignoreCertificateErrors') is True
         deadline = time.monotonic()+90
         def still_authorized():
             self.verify(request['token'], expected_owner)
             current = self.store._load(expected_owner).get(request['connection'], {})
-            if current.get('revision') != row['revision'] or not self.eligible(expected_owner, current, claim['projectId']):
+            if current.get('revision') != row['revision'] or not self.eligible(expected_owner, current, claim['projectId'], claim['taskId']):
                 raise PermissionError('Connection changed during operation')
         def bounded_transport(*args):
             if time.monotonic() >= deadline:

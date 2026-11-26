@@ -21,8 +21,9 @@ Use `PrivateKVMClient` for console control. It uses the task's saved connection
 grant, not a password in tool code. Network operations, LAN/Full access, tools
 enabled and an enabled owner/project connection are required. Never print the
 token/environment, retrieve the password or bypass missing access through another
-browser, raw worker, socket or network tool. Ask the owner to configure Settings
-→ My connections and start a new task if access is missing.
+browser, raw worker, socket or network tool. If access is missing, use the
+`prime-workflows` credential discovery/approval helper when enabled; otherwise
+ask the owner to configure Settings → My connections and start a new task.
 
 ```python
 import uuid
@@ -80,6 +81,7 @@ expose secrets. Reviewed layout families include iLO, iDRAC, Supermicro, Lenovo
 XCC and explicit generic HTML5/noVNC launchers. This is not certification of all
 versions: iLO 4 had prior live login/capture evidence; other firmware needs its
 own live acceptance. Legacy Java/ActiveX-only consoles are not HTML5 support.
+iLO 5 remains unvalidated on live hardware in this deployment.
 Do not reboot, change boot overrides, virtual media or BIOS settings merely to
 test a console. Screenshots can contain private OS data and remain subject to
 external-inference privacy controls.

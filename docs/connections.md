@@ -74,8 +74,11 @@ requests run concurrently. Failures return fixed messages without upstream text.
    Choose HTTP credential transport explicitly when needed: **Direct trusted
    broker** honors a saved certificate exception; native HTTP requires valid TLS.
 4. After runtime activation, a **new** eligible task receives references to the
-   connections granted at its launch. An existing task never gains newly added
-   connections automatically.
+   connections granted at its launch. Manually adding a connection does not
+   grant it to an existing task. With separately enabled
+   [credential discovery](user-credentials.md#agent-discovery-and-approval), the
+   owner can explicitly approve a request from one running task, creating and
+   granting only that exact connection to that task.
 5. Saving/editing/disabling/deleting a connection invalidates its earlier grants.
    Replacing/deleting credentials also invalidates the connection. Renew the
    connection and start a new task after rotation. Remote service revocation is

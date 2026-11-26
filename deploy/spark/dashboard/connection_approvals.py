@@ -183,7 +183,7 @@ class Approvals:
             if (row['owner'] != owner or row['state'] != 'pending' or row['expiresAt'] <= time.time()
                     or task.get('owner') != owner or task.get('status') != 'running'
                     or connection.get('revision') != row['revision']
-                    or not manager.eligible(owner, connection, task.get('projectId'))):
+                    or not manager.eligible(owner, connection, task.get('projectId'), row['taskId'])):
                 raise ValueError('Console approval is no longer available')
             row['state'] = 'approved' if approve else 'denied'
             self._save(path, row)

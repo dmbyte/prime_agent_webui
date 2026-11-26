@@ -29,7 +29,7 @@
     group.id = 'credentialSettings';
     const summary = el('summary', 'My credentials');
     const body = el('div', '', 'collapsible-body');
-    body.append(el('p', 'Private to your login. Save a named BMC target once, then let compatible reviewed tools reference it through My connections. Passwords cannot be displayed; blank fields preserve existing values.', 'muted'));
+    body.append(el('p', 'Private to your login. Create a credential for a site, application or device, or fill a reviewed skill requirement. Secrets cannot be displayed; blank fields preserve existing values. Keep secrets out of names and descriptions.', 'muted'));
     body.append(el('p', 'Saving does not grant tool access. Bind reviewed requirements in My connections below. Private browser/KVM and IPMI/SOL require separate administrator activation and validation.', 'muted'));
     const refresh = el('button', 'Refresh requirements'); refresh.type = 'button';
     refresh.onclick = load;
@@ -44,10 +44,21 @@
     box.append(el('p', row.description || '', 'muted'));
     if (row.endpoint) box.append(el('p', row.endpoint, 'muted'));
     let targetName, cipher;
+    let description, site;
+    if (row.kind === 'credential' || row.kind === 'bmc-target') {
+      for (const [key, title, value, limit] of [
+        ['name', row.kind === 'bmc-target' ? 'Target name' : 'Credential name', row.label, 80],
+        ['description', 'Description of site / app / purpose', row.description, 500],
+        ...(row.kind === 'credential' ? [['site', 'Site / app / host', row.site, 300]] : [])]) {
+        const label = el('label', title), input = el('input'); input.value = value || ''; input.maxLength = limit;
+        input.setAttribute('aria-label', title); label.append(input); box.append(label);
+        if (key === 'name') targetName = input;
+        if (key === 'description') description = input;
+        if (key === 'site') site = input;
+      }
+      if (row.authTypeLabel) box.append(el('p', row.authTypeLabel, 'muted'));
+    }
     if (row.kind === 'bmc-target') {
-      const label = el('label', 'Target name'); targetName = document.createElement('input');
-      targetName.value = row.label; targetName.maxLength = 80; targetName.setAttribute('aria-label', 'Target name');
-      label.append(targetName); box.append(label);
       const cipherLabel = el('label', 'IPMI cipher suite'); cipher = document.createElement('select');
       cipher.setAttribute('aria-label', 'IPMI cipher suite');
       for (const [value, title] of [[17, '17 — SHA-256 / AES (default)'], [3, '3 — legacy SHA-1 / AES (compatibility exception)']]) {
@@ -56,16 +67,23 @@
       cipher.value = String(row.ipmiCipherSuite ?? 17); cipherLabel.append(cipher); box.append(cipherLabel);
       box.append(el('p', 'Only this saved target. Cipher 3 uses older SHA-1 authentication but retains AES encryption. No automatic fallback. Independent of certificate verification. Changing it revokes all connections using this target; renew them before starting a new task.', 'muted'));
     }
-    const status = el('p', row.status === 'saved' ? (row.adapter || row.kind === 'bmc-target' ? 'Saved · configure access in My connections' : 'Saved · tool integration pending') : row.status === 'inactive' ? 'Inactive requirement · delete stored values if no longer needed' : 'Required values missing');
+    const status = el('p', row.status === 'saved' ? (row.adapter || row.kind === 'bmc-target' || row.kind === 'credential' ? 'Saved · configure access in My connections' : 'Saved · tool integration pending') : row.status === 'inactive' ? 'Inactive requirement · delete stored values if no longer needed' : 'Required values missing');
     status.setAttribute('role', 'status'); box.append(status);
-    const fields = new Map();
+    const fields = new Map(), clears = new Map();
     for (const field of row.fields) {
       const label = el('label', `${field.label}${field.required ? ' *' : ' (optional)'}`);
-      const input = document.createElement('input'); input.type = 'password';
+      const input = secretInput(field);
       input.autocomplete = 'new-password'; input.maxLength = 8192;
       input.placeholder = field.configured ? 'Saved — leave blank to keep' : 'Not set';
       input.setAttribute('aria-label', field.label);
       fields.set(field.id, input); label.append(input); box.append(label);
+      if (row.kind === 'credential' && !field.required && field.configured) {
+        const clear = el('input'); clear.type = 'checkbox';
+        const clearLabel = el('label', `Clear saved ${field.label}`); clearLabel.prepend(clear);
+        clear.setAttribute('aria-label', `Clear saved ${field.label}`);
+        clear.onchange = () => {input.disabled = clear.checked; input.value = '';};
+        clears.set(field.id, clear); box.append(clearLabel);
+      }
     }
     const certificate = document.createElement('input'); certificate.type = 'checkbox';
     certificate.checked = row.ignoreCertificateErrors === true;
@@ -84,9 +102,13 @@
       // Remove typed secrets from the DOM on submission, including failed requests.
       for (const input of fields.values()) input.value = '';
       try {
-        await request({action: action === 'save' && row.kind === 'bmc-target' ? 'save-target' : action, key: row.key,
-          ...(action === 'save' ? {values, ignoreCertificateErrors: certificate.checked,
-            ...(targetName ? {name: targetName.value, ipmiCipherSuite: Number(cipher.value)} : {})} : {})});
+        await request(row.kind === 'credential' && action === 'save'
+          ? {action: 'save-entry', key: row.key, name: targetName.value, description: description.value,
+            site: site.value, authType: row.authType, values, ignoreCertificateErrors: certificate.checked,
+            clearFields: [...clears].filter(([, c]) => c.checked).map(([k]) => k)}
+          : {action: action === 'save' && row.kind === 'bmc-target' ? 'save-target' : action, key: row.key,
+            ...(action === 'save' ? {values, ignoreCertificateErrors: certificate.checked,
+              ...(targetName ? {name: targetName.value, description: description.value, ipmiCipherSuite: Number(cipher.value)} : {})} : {})});
         await load();
       } catch (error) {status.textContent = error.message;}
       finally {for (const key of Object.keys(values)) values[key] = ''; save.disabled = remove.disabled = false;}
@@ -106,13 +128,59 @@
     }
     return box;
   }
+  function secretInput(field) {
+    const input = el(field.multiline ? 'textarea' : 'input');
+    if (field.multiline) {input.rows = 5; input.spellcheck = false; input.style.webkitTextSecurity = 'disc';}
+    else input.type = 'password';
+    input.autocomplete = 'new-password'; input.maxLength = 8192;
+    input.setAttribute('aria-label', field.label);
+    return input;
+  }
+  function newCredential(types) {
+    const box = el('details', '', 'settings-card'); box.id = 'newCredential';
+    box.append(el('summary', 'New credential'));
+    const form = el('form'), inputs = {};
+    for (const [key, title, limit] of [['name', 'Credential name', 80], ['site', 'Site / app / host', 300], ['description', 'Description of site / app / purpose', 500]]) {
+      const label = el('label', title), input = el('input'); input.type = 'text'; input.maxLength = limit;
+      input.required = key === 'name'; input.setAttribute('aria-label', title); label.append(input); form.append(label); inputs[key] = input;
+    }
+    const typeLabel = el('label', 'Authentication type'), type = el('select'); type.setAttribute('aria-label', 'Authentication type');
+    for (const schema of types) {const option = el('option', schema.label); option.value = schema.id; type.append(option);}
+    typeLabel.append(type); form.append(typeLabel);
+    const secretFields = el('div'), fields = new Map();
+    const render = () => {
+      for (const input of fields.values()) input.value = '';
+      fields.clear(); secretFields.replaceChildren();
+      for (const field of types.find(t => t.id === type.value)?.fields || []) {
+        const label = el('label', `${field.label}${field.required ? ' *' : ' (optional)'}`), input = secretInput(field);
+        input.required = field.required; label.append(input); secretFields.append(label); fields.set(field.id, input);
+      }
+    };
+    type.onchange = render; render(); form.append(secretFields);
+    form.append(el('p', 'Names, site and description help find a match; do not put secrets there. Secrets are encrypted and never returned. Saving alone grants no tool access. OAuth stores client credentials only; it does not perform a sign-in or refresh tokens. Private-key/certificate text is preserved, not executed or validated against a server.', 'muted'));
+    const save = el('button', 'Create credential'); save.type = 'submit'; save.disabled = !types.length;
+    const cancel = el('button', 'Cancel'); cancel.type = 'button';
+    const status = el('p'); status.setAttribute('role', 'status');
+    cancel.onclick = () => {form.reset(); render(); box.open = false; status.textContent = '';};
+    form.append(save, cancel, status);
+    form.onsubmit = async event => {
+      event.preventDefault(); save.disabled = true;
+      const values = Object.fromEntries([...fields].map(([key, input]) => [key, input.value]));
+      for (const input of fields.values()) input.value = '';
+      try {await request({action: 'save-entry', name: inputs.name.value, site: inputs.site.value,
+        description: inputs.description.value, authType: type.value, values}); await load();}
+      catch (error) {status.textContent = error.message; save.disabled = false;}
+      finally {for (const key of Object.keys(values)) values[key] = '';}
+    };
+    box.append(form); return box;
+  }
   function newTarget() {
     const box = el('details', '', 'settings-card'); box.append(el('summary', 'Add reusable BMC target'));
     box.append(el('p', 'Save one target, username and password. Each tool still needs its own explicit connection grant; saving alone grants no access.', 'muted'));
     const form = el('form'), fields = {};
-    for (const [key, title] of [['name', 'Target name'], ['endpoint', 'Target HTTPS origin'], ['username', 'Username'], ['password', 'Password']]) {
+    for (const [key, title] of [['name', 'Target name'], ['description', 'Description of site / app / purpose'], ['endpoint', 'Target HTTPS origin'], ['username', 'Username'], ['password', 'Password']]) {
       const label = el('label', title), input = document.createElement('input');
-      input.type = key === 'password' ? 'password' : 'text'; input.required = true;
+      input.type = key === 'password' ? 'password' : 'text'; input.required = key !== 'description';
       input.autocomplete = 'off'; input.setAttribute('aria-label', title); input.maxLength = key === 'name' ? 80 : 8192;
       label.append(input); form.append(label); fields[key] = input;
     }
@@ -122,7 +190,7 @@
       event.preventDefault(); save.disabled = true;
       const values = Object.fromEntries(['endpoint', 'username', 'password'].map(k => [k, fields[k].value]));
       fields.password.value = '';
-      try {await request({action: 'save-target', name: fields.name.value, values}); await load();}
+      try {await request({action: 'save-target', name: fields.name.value, description: fields.description.value, values}); await load();}
       catch (error) {status.textContent = error.message; save.disabled = false;}
       finally {for (const key of Object.keys(values)) values[key] = '';}
     };
@@ -133,7 +201,7 @@
     list.replaceChildren(el('p', 'Loading credential requirements…', 'muted'));
     try {
       const data = await request(); list.replaceChildren();
-      list.append(newTarget());
+      list.append(newCredential(data.credentialTypes || []), newTarget());
       for (const row of data.credentials) list.append(card(row));
       if (!data.credentials.length) list.append(el('p', 'No enabled skills currently declare credential requirements.', 'muted'));
     } catch (error) {list.replaceChildren(el('p', error.message, 'muted'));}
@@ -152,7 +220,7 @@
       for (const [id, text] of rows) {const option = el('option', text); option.value = id; field.append(option);}
       field.value = value || rows[0]?.[0] || ''; label.append(field); form.append(label); return field;
     };
-    const sources = data.credentials || data.requirements.filter(r => r.saved).map(r => ({key: r.key, label: `${r.skillName} · ${r.label}`, adapters: [r.adapter], requirementKey: r.key}));
+    const sources = (data.credentials || data.requirements.filter(r => r.saved).map(r => ({key: r.key, label: `${r.skillName} · ${r.label}`, adapters: [r.adapter], requirementKey: r.key}))).filter(r => r.adapters.length);
     const source = select('Saved target or credential', sources.map(r => [r.key, `${r.label}${r.endpoint ? ' · '+r.endpoint : ''}`]), current.credentialKey);
     const req = select('Reviewed credential requirement', [], '');
     const project = select('Allow use in', [['', 'All my chats (explicit user-wide grant)'], ...data.projects.map(p => [p.id, p.name])], current.projectId);
@@ -168,8 +236,8 @@
       httpTransport.disabled = requirement?.adapter === 'redfish-install';
       if (httpTransport.disabled) httpTransport.value = 'direct';
       const credential = sources.find(r => r.key === source.value);
-      if (credential?.kind === 'bmc-target') target.value = credential.endpoint;
-      target.readOnly = credential?.kind === 'bmc-target';
+      if (credential?.endpoint) target.value = credential.endpoint;
+      target.readOnly = !!credential?.endpoint;
       target.parentElement.hidden = !requirement || requirement.adapter === 'github-readonly';
       target.required = !!requirement && requirement.adapter !== 'github-readonly';
       project.disabled = !!requirement?.projectId;
@@ -194,6 +262,7 @@
       event.preventDefault(); save.disabled = true;
       try {
         await request({action: 'save', ...(current.id ? {id: current.id} : {}), name: name.value, credentialKey: source.value, requirementKey: req.value,
+          ...(current.taskId ? {taskId: current.taskId} : {}),
           projectId: project.value || null, endpoint: target.value, enabled: enabled.checked,
           httpTransport: httpTransport.parentElement.hidden ? 'default' : httpTransport.value,
           expiresAt: Math.floor(Date.now()/1000) + Number(expiry.value)*86400}, '/auth/connections');
@@ -214,13 +283,14 @@
       const data = await request(null, '/auth/connections'); body.replaceChildren();
       body.append(el('p', data.runtimeEnabled ? `Read-only runtime enabled; default HTTP transport: ${data.defaultHttpTransport || 'direct'}. Private adapters: ${data.consoleAdapters?.length ? data.consoleAdapters.join(', ') : 'staged/disabled'}. Connections are scoped to your account and project. Saved does not mean tested.` : 'Staged setup: runtime access is disabled. Saving here does not activate services or interrupt tasks.', 'muted'));
       const refresh = el('button', 'Refresh connections'); refresh.type = 'button'; refresh.onclick = loadConnections; body.append(refresh);
+      renderAccessRequests(body, data.credentialAccessRequests || []);
       const approvals = el('div'); approvals.id = 'connectionApprovals'; body.append(approvals);
       renderApprovals(data.consoleApprovals || []);
       body.append(el('p', `BMC installation write runtime: ${data.bmcWriteRuntimeEnabled ? 'enabled — separate grant and per-action approval required' : 'staged/disabled — administrator activation required'}. No connection is created automatically.`, 'muted'));
       renderReceipts(data.consoleReceipts || []);
       for (const row of data.connections) {
         const box = el('details', '', 'settings-card'); box.append(el('summary', row.name));
-        box.append(el('p', `${row.status} · ${row.enabled ? 'enabled' : 'disabled'} · expires ${new Date(row.expiresAt*1000).toLocaleString()} · ${row.operations.join(', ')}`, 'muted'));
+        box.append(el('p', `${row.status} · ${row.enabled ? 'enabled' : 'disabled'}${row.taskId ? ' · this task only' : ''} · expires ${new Date(row.expiresAt*1000).toLocaleString()} · ${row.operations.join(', ')}`, 'muted'));
         box.append(connectionForm(data, row));
         const remove = el('button', 'Delete connection', 'danger'); remove.type = 'button';
         remove.onclick = async () => {
@@ -234,6 +304,58 @@
       if (!data.credentials?.length && !data.requirements.some(r => r.saved)) body.append(el('p', 'Save a reusable target or credentials for a reviewed requirement first.', 'muted'));
       body.append(connectionForm(data));
     } catch (error) {body.replaceChildren(el('p', error.message, 'muted'));}
+  }
+  function renderAccessRequests(body, rows) {
+    if (!rows.length) return;
+    const area = el('section'); area.setAttribute('aria-label', 'Credential access requests');
+    area.append(el('strong', 'Prime is requesting credential access'));
+    for (const row of rows) {
+      const card = el('div', '', 'settings-card'); card.append(el('strong', row.name));
+      card.append(el('p', `${row.adapter} → ${row.endpoint}`));
+      card.append(el('p', `Operations: ${row.operations.join(', ')}`));
+      card.append(el('p', `Task ${row.taskId} · project: ${row.projectName || 'none'} · request expires ${new Date(row.expiresAt*1000).toLocaleTimeString()}`, 'muted'));
+      card.append(el('p', `Transport: ${row.httpTransport}. Certificate verification: ${row.ignoreCertificateErrors ? 'OFF — saved exception; impersonation risk' : 'on'}. IPMI cipher: ${row.ipmiCipherSuite}.`, 'muted'));
+      const label = el('label', 'Credential access scope'), scope = el('select'); scope.setAttribute('aria-label', 'Credential access scope');
+      for (const [value, title] of [['task', 'This running task only'], ...(row.projectId ? [['project', 'This project for 24 hours']] : [])]) {
+        const option = el('option', title); option.value = value; scope.append(option);
+      }
+      label.append(scope); card.append(label);
+      card.append(el('p', 'Approval creates this connection and lets the requesting task use it. It does not reveal the secret or approve console input, media, power changes, publishing or trading. Those actions retain their separate controls.', 'muted'));
+      const status = el('p'); status.setAttribute('role', 'status');
+      const buttons = [];
+      for (const [title, approve] of [['Approve credential access', true], ['Deny credential access', false]]) {
+        const button = el('button', title); button.type = 'button'; buttons.push(button);
+        button.onclick = async () => {
+          buttons.forEach(b => {b.disabled = true;});
+          try {await request({action: 'decide-access', id: row.id, approve, scope: scope.value}, '/auth/connections'); await loadConnections(); await accessNotice();}
+          catch (error) {status.textContent = error.message; buttons.forEach(b => {b.disabled = false;});}
+        };
+        card.append(button);
+      }
+      card.append(status); area.append(card);
+    }
+    body.append(area);
+  }
+  let notice, checkingAccess = false;
+  async function accessNotice() {
+    if (checkingAccess || document.hidden) return;
+    checkingAccess = true;
+    try {
+      const data = await request(null, '/auth/connections'), count = data.credentialAccessRequests?.length || 0;
+      if (!notice && count) {
+        notice = el('button'); notice.id = 'credentialAccessNotice'; notice.type = 'button';
+        notice.style.cssText = 'position:fixed;top:12px;right:18px;z-index:1000;max-width:85vw';
+        notice.setAttribute('aria-live', 'polite'); document.body.append(notice);
+        notice.onclick = async () => {
+          document.querySelector('[data-panel="settings"]')?.click();
+          await load();
+          const group = document.getElementById('connectionSettings');
+          if (group) {group.open = true; group.scrollIntoView({block: 'start', behavior: 'smooth'});}
+        };
+      }
+      if (notice) {notice.hidden = !count; notice.textContent = `Review credential access (${count})`;}
+    } catch (_) {if (notice) notice.hidden = true;}
+    finally {checkingAccess = false;}
   }
   function renderApprovals(rows) {
     const root = document.getElementById('connectionApprovals'); if (!root) return;
@@ -275,4 +397,6 @@
     root.append(history);
   }
   document.querySelector('[data-panel="settings"]')?.addEventListener('click', load);
+  setInterval(accessNotice, 10000);
+  accessNotice();
 })();

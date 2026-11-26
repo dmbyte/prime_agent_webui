@@ -22,6 +22,42 @@ class WorkflowTests(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.w = workflows.CodingWorkflow(self.root)
 
+    def test_credential_discovery_request_is_retained_and_status_only_reads(self):
+        connection_call = mock.Mock(return_value={'accessRequest': {'state': 'pending'}})
+        module = types.SimpleNamespace(_connection_call=connection_call)
+        with mock.patch.dict(sys.modules, {'bmc_html5_kvm': module}):
+            w = workflows.CredentialWorkflow(self.root)
+            w.discover('github.com', 'api-key')
+            connection_call.assert_called_with('discover', arguments={'query':'github.com', 'authType':'api-key'})
+            record = w.request_access('access', 'a'*64, 'b'*64)
+            count = connection_call.call_count
+            self.assertEqual(w.request_access('access', 'a'*64, 'b'*64), record)
+            self.assertEqual(connection_call.call_count, count)
+            w.status('access')
+            connection_call.assert_called_with('access-status', arguments={'requestId':record['requestId']})
+            with self.assertRaises(ValueError): w.request_access('access', 'c'*64, 'b'*64)
+
+    def test_lost_credential_request_response_does_not_reissue(self):
+        connection_call = mock.Mock(side_effect=TimeoutError())
+        with mock.patch.dict(sys.modules, {'bmc_html5_kvm': types.SimpleNamespace(_connection_call=connection_call)}):
+            w = workflows.CredentialWorkflow(self.root)
+            first = w.request_access('access', 'a'*64, 'b'*64)
+            self.assertEqual(first['state'], 'unknown')
+            self.assertEqual(w.request_access('access', 'a'*64, 'b'*64), first)
+            connection_call.assert_called_once()
+
+    def test_credential_wait_is_bounded_read_only_and_stops_after_denial(self):
+        w = workflows.CredentialWorkflow(self.root)
+        pending = {'accessRequest': {'state':'pending'}}
+        denied = {'accessRequest': {'state':'denied'}}
+        with mock.patch.object(w, 'status', side_effect=[pending, denied]) as status, mock.patch.object(workflows.time, 'sleep') as sleep:
+            self.assertEqual(w.wait_for_access('access', 60), denied)
+            self.assertEqual(status.call_count, 2)
+            sleep.assert_called_once()
+        with mock.patch.object(w, 'status', return_value=pending), mock.patch.object(workflows.time, 'monotonic', side_effect=[0, 61]):
+            self.assertTrue(w.wait_for_access('access', 60)['waitTimedOut'])
+        with self.assertRaises(ValueError): w.wait_for_access('access', 601)
+
     def test_real_command_result_hash_and_no_replay(self):
         command = [sys.executable, '-c', "from pathlib import Path; Path('out').write_text('ok'); print('done')"]
         result = self.w.run('test', command, artifacts=['out'])

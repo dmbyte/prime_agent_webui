@@ -19,11 +19,41 @@ LOCK = threading.RLock()
 ID = re.compile(r'[a-z][a-z0-9_-]{0,63}')
 BMC_ADAPTERS = {'redfish-readonly', 'redfish-install', 'bmc-browser', 'bmc-kvm', 'ipmi-sol'}
 
+# Trusted storage schemas only. These never declare a tool adapter or grant.
+AUTH_TYPES = {
+    'password': ('Username and password', [('username', 'Username', True, False), ('password', 'Password', True, False)]),
+    'api-key': ('API key', [('apiKey', 'API key', True, False)]),
+    'bearer-token': ('Bearer / access token', [('token', 'Access token', True, False)]),
+    'ssh-key': ('SSH private key', [('username', 'Username', False, False), ('privateKey', 'Private key', True, True), ('passphrase', 'Key passphrase', False, False)]),
+    'oauth-client': ('OAuth client credentials', [('clientId', 'Client ID', True, False), ('clientSecret', 'Client secret', True, False)]),
+    'client-certificate': ('Client certificate and private key', [('certificate', 'Certificate (PEM)', True, True), ('privateKey', 'Private key', True, True), ('passphrase', 'Key passphrase', False, False)]),
+    'other': ('Other secret', [('secret', 'Secret / authentication material', True, True)]),
+}
+
+
+def credential_types():
+    return [dict(id=key, label=label, fields=[dict(id=name, label=title, required=required, multiline=multiline)
+            for name, title, required, multiline in fields]) for key, (label, fields) in AUTH_TYPES.items()]
+
+
+def entry_requirement(key, record):
+    schema = next(t for t in credential_types() if t['id'] == record['authType'])
+    return dict(key=key, kind='credential', label=record['label'], skillName='Saved credential',
+                authType=schema['id'], authTypeLabel=schema['label'], fields=schema['fields'],
+                description=record.get('description', ''), site=record.get('site', ''))
+
+
+def metadata_text(value, label, limit, required=False):
+    if (not isinstance(value, str) or len(value) > limit or
+            any(ord(c) < 32 or ord(c) == 127 for c in value) or (required and not value.strip())):
+        raise ValueError(f'{label} must be {"1" if required else "0"}-{limit} printable characters')
+    return value.strip()
+
 
 def target_requirement(key, record):
     """Fixed trusted schema, independent of any installed skill declaration."""
     return dict(key=key, label=record['label'], skillName='Saved target', kind='bmc-target',
-                description='One target login, reusable by compatible reviewed tools.',
+                description=record.get('description', ''),
                 fields=[dict(id=name, label=label, required=True) for name, label in
                         [('endpoint', 'Target HTTPS origin'), ('username', 'Username'), ('password', 'Password')]])
 
@@ -226,6 +256,12 @@ class Vault:
                                          status='saved', runtimeAvailable=False, endpoint=stored['values']['endpoint'],
                                          ipmiCipherSuite=stored.get('ipmiCipherSuite', 17),
                                          ignoreCertificateErrors=stored.get('ignoreCertificateErrors') is True))
+                    elif stored.get('kind') == 'credential':
+                        req = entry_requirement(key, stored)
+                        rows.append(dict(req, fields=[dict(f, configured=bool(stored.get('values', {}).get(f['id'])))
+                                                     for f in req['fields']],
+                                         status='saved', runtimeAvailable=False, updatedAt=stored.get('updatedAt'),
+                                         ignoreCertificateErrors=stored.get('ignoreCertificateErrors') is True))
                     else:
                         rows.append({'key': key, 'label': stored['label'], 'skillName': stored['skillName'],
                                      'fields': [], 'status': 'inactive', 'runtimeAvailable': False})
@@ -234,6 +270,8 @@ class Vault:
     def change(self, owner, requirements, body):
         if isinstance(body, dict) and body.get('action') == 'save-target':
             return self.save_target(owner, requirements, body)
+        if isinstance(body, dict) and body.get('action') == 'save-entry':
+            return self.save_entry(owner, body)
         if not isinstance(body, dict) or set(body) - {'action', 'key', 'values', 'ignoreCertificateErrors'}:
             raise ValueError('Invalid credential request')
         if 'ignoreCertificateErrors' in body and (body.get('action') != 'save' or type(body['ignoreCertificateErrors']) is not bool):
@@ -271,8 +309,59 @@ class Vault:
             self._save(owner, saved)
         return {'saved': action == 'save', 'deleted': action == 'delete'}
 
+    def save_entry(self, owner, body):
+        if set(body) - {'action', 'key', 'name', 'description', 'site', 'authType', 'values', 'clearFields', 'ignoreCertificateErrors'}:
+            raise ValueError('Invalid credential entry request')
+        if 'ignoreCertificateErrors' in body and type(body['ignoreCertificateErrors']) is not bool:
+            raise ValueError('Certificate setting must be true or false')
+        name = metadata_text(body.get('name'), 'Credential name', 80, required=True)
+        auth_type = body.get('authType')
+        if not isinstance(auth_type, str) or auth_type not in AUTH_TYPES:
+            raise ValueError('Select a supported authentication type')
+        key = body.get('key', secrets.token_hex(32))
+        if not isinstance(key, str) or not re.fullmatch(r'[a-f0-9]{64}', key):
+            raise ValueError('Invalid credential reference')
+        with LOCK:
+            saved = self._load(owner)
+            old = saved.get(key, {})
+            if 'key' in body and old.get('kind') != 'credential':
+                raise ValueError('Saved credential entry not found')
+            if old and old.get('authType') != auth_type:
+                raise ValueError('Create a new entry to change authentication type')
+            if not old and sum(r.get('kind') == 'credential' for r in saved.values()) >= 64:
+                raise ValueError('At most 64 general credentials per user')
+            description = metadata_text(body.get('description', old.get('description', '')), 'Description', 500)
+            site = metadata_text(body.get('site', old.get('site', '')), 'Site / app', 300)
+            schema = next(t for t in credential_types() if t['id'] == auth_type)
+            names = {f['id'] for f in schema['fields']}
+            optional = {f['id'] for f in schema['fields'] if not f['required']}
+            values, clear = body.get('values', {}), body.get('clearFields', [])
+            if not isinstance(values, dict) or set(values) - names:
+                raise ValueError('Invalid credential fields')
+            if (not isinstance(clear, list) or len(clear) > len(optional) or
+                    any(not isinstance(f, str) or f not in optional for f in clear) or len(set(clear)) != len(clear)):
+                raise ValueError('Only optional fields may be cleared')
+            merged = dict(old.get('values', {}))
+            for field, value in values.items():
+                if not isinstance(value, str) or len(value.encode()) > 8192 or '\x00' in value:
+                    raise ValueError('Credential values must be text of at most 8192 bytes')
+                if value:
+                    if field in clear:
+                        raise ValueError('Do not replace and clear the same field')
+                    merged[field] = value
+            for field in clear:
+                merged.pop(field, None)
+            if any(not merged.get(f['id']) for f in schema['fields'] if f['required']):
+                raise ValueError('Complete all required credential fields')
+            saved[key] = dict(kind='credential', authType=auth_type, label=name, description=description,
+                              site=site, skillName='Saved credential', values=merged,
+                              ignoreCertificateErrors=body.get('ignoreCertificateErrors', old.get('ignoreCertificateErrors') is True),
+                              updatedAt=int(time.time()), revision=secrets.token_hex(16))
+            self._save(owner, saved)
+        return {'key': key, 'saved': True, 'deleted': False}
+
     def save_target(self, owner, requirements, body):
-        if set(body) - {'action', 'key', 'name', 'sourceKey', 'values', 'ignoreCertificateErrors', 'ipmiCipherSuite'}:
+        if set(body) - {'action', 'key', 'name', 'description', 'sourceKey', 'values', 'ignoreCertificateErrors', 'ipmiCipherSuite'}:
             raise ValueError('Invalid target credential request')
         from connections import endpoint
         name = body.get('name')
@@ -292,6 +381,7 @@ class Vault:
                 raise ValueError('Saved target not found')
             if not old and sum(r.get('kind') == 'bmc-target' for r in saved.values()) >= 64:
                 raise ValueError('At most 64 saved targets per user')
+            description = metadata_text(body.get('description', old.get('description', '')), 'Description', 500)
             source = body.get('sourceKey')
             if source:
                 # Explicit owner migration only; no task or cross-owner credential reuse.
@@ -315,6 +405,7 @@ class Vault:
                 raise ValueError('Complete all target credential fields')
             merged['endpoint'] = endpoint(merged['endpoint'])
             saved[key] = dict(kind='bmc-target', values=merged, label=name.strip(), skillName='Saved target',
+                              description=description,
                               updatedAt=int(time.time()), revision=secrets.token_hex(16),
                               ignoreCertificateErrors=body.get('ignoreCertificateErrors', old.get('ignoreCertificateErrors') is True),
                               ipmiCipherSuite=body.get('ipmiCipherSuite', old.get('ipmiCipherSuite', 17)))

@@ -23,7 +23,7 @@ class Sessions:
         row = self.manager.store._load(session['owner']).get(session['connection'], {})
         return (row.get('revision') == session['revision'] and time.time() < session['expiresAt']
                 and time.monotonic()-session['lastUse'] < 300
-                and self.manager.eligible(session['owner'], row, claim['projectId']))
+                and self.manager.eligible(session['owner'], row, claim['projectId'], claim['taskId']))
 
     def reap(self, all_sessions=False):
         with self.lock:

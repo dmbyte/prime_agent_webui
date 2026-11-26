@@ -268,6 +268,53 @@ class CodingWorkflow(Records):
             return record
 
 
+class CredentialWorkflow(Records):
+    """Metadata matching and retained human approval, never plaintext access."""
+    def discover(self, query, auth_type=None):
+        from bmc_html5_kvm import _connection_call
+        return _connection_call('discover', arguments={'query': query, **({'authType': auth_type} if auth_type else {})})
+
+    def request_access(self, step, credential_key, requirement_key):
+        from bmc_html5_kvm import _connection_call
+        with self.lock(step):
+            record, fresh = self.begin(step, ['credential-access', credential_key, requirement_key])
+            if not fresh:
+                return record
+            record.update(requestId=uuid.uuid4().hex, state='requesting')
+            self.write(step, record)
+            try:
+                response = _connection_call('request-access', arguments={'requestId': record['requestId'],
+                    'credentialKey': credential_key, 'requirementKey': requirement_key})
+                record.update(state='requested', result=response)
+            except Exception:
+                record.update(state='unknown')
+            finally:
+                self.write(step, record)
+            return record
+
+    def status(self, step):
+        from bmc_html5_kvm import _connection_call
+        record = self.read(step)
+        if not record or not record.get('requestId'):
+            raise ValueError('No retained access request; inspect before creating one')
+        return _connection_call('access-status', arguments={'requestId': record['requestId']})
+
+    def wait_for_access(self, step, timeout=600):
+        """Keep this task alive during owner review; no new request or model loop."""
+        if type(timeout) is not int or not 1 <= timeout <= 600:
+            raise ValueError('Approval wait must be 1-600 seconds')
+        deadline = time.monotonic()+timeout
+        while True:
+            result = self.status(step)
+            state = result.get('accessRequest', {}).get('state')
+            if state != 'pending':
+                return result
+            remaining = deadline-time.monotonic()
+            if remaining <= 0:
+                return dict(result, waitTimedOut=True)
+            time.sleep(min(5, remaining))
+
+
 class BMCWorkflow(Records):
     def _installation(self, step, connection, operation, arguments):
         from bmc_html5_kvm import _connection_call, _connection_id

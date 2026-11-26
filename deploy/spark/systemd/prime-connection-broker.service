@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 # Remains disabled until the separately documented idle-window activation.
 Environment=PRIME_CONNECTIONS_ENABLED=0
+Environment=PRIME_CONNECTION_DISCOVERY_ENABLED=0
 Environment=PRIME_CONNECTION_HTTP_TRANSPORT=direct
 Environment=PRIME_CONNECTION_CONSOLES_ENABLED=0
 Environment=PRIME_CONNECTION_BMC_WRITES_ENABLED=0

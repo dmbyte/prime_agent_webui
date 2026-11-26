@@ -1,6 +1,6 @@
 ---
 name: prime-workflows
-description: Run recoverable coding build/test/artifact/preview steps or BMC ISO installation controls with saved connections and per-action approvals. Use for application verification and server installation workflows in Prime.
+description: Run recoverable coding and BMC installation workflows, or find saved credentials and request owner-approved tool access in Prime. Use for application verification, server installation and missing saved-connection access.
 ---
 
 # Prime workflow adapters
@@ -23,6 +23,10 @@ durable KVM request IDs, and [bmc-controls.md](references/bmc-controls.md) only
 when mounting/ejecting an ISO or changing one-time boot/restarting is requested.
 Do not load all guides for unrelated tasks. Invoke these scripts through Prime's
 `ipython` tool, not a guessed `bash` tool; they are not pre-imported packages.
+
+When a tool needs a saved credential, read [credentials.md](references/credentials.md)
+for metadata matching, an owner approval prompt and automatic scoped connection
+creation. Do not ask the user to paste secrets into chat.
 
 Use a distinct, meaningful step ID for each intended action. Reusing the same
 step returns its retained result, not a fresh execution. An `unknown` result

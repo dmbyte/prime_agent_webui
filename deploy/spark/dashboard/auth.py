@@ -287,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, manager.change(row['user'], json.loads(self.rfile.read(length))))
             else:
                 self.json(200, manager.view(row['user']))
-        except ValueError:
+        except (ValueError, PermissionError):
             self.json(400, {'error': 'Invalid connection configuration; check saved credentials, scope, endpoint and expiry'})
         except (OSError, ImportError, TypeError, KeyError, AttributeError):
             self.json(503, {'error': 'Connection settings unavailable'})
@@ -314,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = vault.change(row['user'], requirements, payload)
                 self.json(200, result)
             else:
-                self.json(200, {'credentials': vault.view(row['user'], requirements)})
+                self.json(200, {'credentials': vault.view(row['user'], requirements), 'credentialTypes': module.credential_types()})
         except ValueError as error:
             self.json(400, {'error': str(error)})
         except (OSError, ImportError, TypeError, KeyError, AttributeError):

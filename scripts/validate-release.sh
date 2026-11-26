@@ -16,6 +16,7 @@ required=(
   deploy/spark/dashboard/task-timer.css
   deploy/spark/dashboard/auth.py
   deploy/spark/dashboard/skill_credentials.py
+  deploy/spark/dashboard/connection_access.py
   deploy/spark/dashboard/connections.py
   deploy/spark/dashboard/connection_broker.py
   deploy/spark/dashboard/connection_native.py
