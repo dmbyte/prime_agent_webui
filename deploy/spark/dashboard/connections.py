@@ -97,6 +97,38 @@ def console_adapters():
     return selected
 
 
+def credential_endpoint(site):
+    """Accept a bare canonical private IPv4 in saved metadata, using HTTPS only."""
+    try:
+        address = ipaddress.ip_address(site)
+        if address.version == 4 and str(address) == site:
+            site = 'https://' + site
+    except ValueError:
+        pass
+    return endpoint(site)
+
+
+def credential_connection_metadata(key, record, requirements):
+    adapters = sorted({r['adapter'] for r in requirements if r.get('adapter') in ADAPTERS
+                       and source_values(key, record, r) is not None})
+    target = ''
+    reason = ''
+    if record.get('authType') == 'password':
+        try:
+            target = credential_endpoint(record.get('site', ''))
+        except ValueError:
+            reason = 'Password connections currently require a BMC private LAN IPv4 address (for example 192.168.1.20 or https://192.168.1.20). Website and hostname logins need a compatible tool integration.'
+    elif record.get('authType') in ('api-key', 'bearer-token'):
+        if record.get('site') not in ('github.com', 'api.github.com', 'https://github.com', 'https://api.github.com'):
+            reason = 'API key and bearer token connections currently support GitHub only. Other services need a compatible tool integration.'
+    else:
+        reason = 'This authentication type can be saved, but has no installed connection integration yet.'
+    if not adapters and not reason:
+        reason = 'No enabled skill declares a compatible connection. Enable the required skill before adding a connection.'
+    return dict(key=key, label=record['label'], kind='credential', endpoint=target,
+                adapters=adapters, unavailableReason=reason if not adapters else '')
+
+
 def source_values(key, record, req):
     """Explicit reviewed mappings; never send a general secret to a guessed host."""
     values = record.get('values', {})
@@ -111,7 +143,7 @@ def source_values(key, record, req):
                 return {'token': values.get('apiKey') or values.get('token', '')}
         if req['adapter'] in credentials.BMC_ADAPTERS and record.get('authType') == 'password':
             try:
-                return dict(values, endpoint=endpoint(site))
+                return dict(values, endpoint=credential_endpoint(site))
             except ValueError:
                 pass
     return None
@@ -172,9 +204,7 @@ class Connections:
                 'credentials': ([dict(key=key, label=record['label'], kind='bmc-target', endpoint=record['values']['endpoint'],
                                       adapters=sorted(credentials.BMC_ADAPTERS))
                                  for key, record in saved.items() if record.get('kind') == 'bmc-target'] +
-                                [dict(key=key, label=record['label'], kind='credential',
-                                      endpoint=record.get('site', '') if record.get('authType') == 'password' else '',
-                                      adapters=[r['adapter'] for r in requirements if r.get('adapter') in ADAPTERS and source_values(key, record, r) is not None])
+                                [credential_connection_metadata(key, record, requirements)
                                  for key, record in saved.items() if record.get('kind') == 'credential'] +
                                 [dict(key=r['key'], label=r['skillName']+' · '+r['label'], kind='legacy',
                                       adapters=[r['adapter']], requirementKey=r['key'])

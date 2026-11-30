@@ -9,6 +9,7 @@ from test_skill_credentials import VaultTests, CredentialHTTPTests
 from test_connections import ConnectionTests, TASK, PROJECT, POLICY
 from connection_access import AccessRequests
 import skill_credentials as credentials
+import connections
 
 
 class EntryTests(unittest.TestCase):
@@ -201,6 +202,28 @@ class AccessTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.decide(pending)
         self.assertEqual(len(self.manager.dispatch(dict(action='list', token=self.token), 'alice')['connections']), 1)
 
+    def test_general_connection_mapping_explains_unavailable_and_only_normalizes_private_ip(self):
+        req = dict(key='fixture', adapter='bmc-kvm')
+        record = dict(kind='credential', label='Fixture', authType='password', values={'username':'u', 'password':'SYNTHETIC'})
+        for site in ('192.168.1.20', 'https://192.168.1.20:443/'):
+            row = dict(record, site=site)
+            metadata = connections.credential_connection_metadata('general', row, [req])
+            self.assertEqual(metadata['endpoint'], 'https://192.168.1.20')
+            self.assertEqual(metadata['adapters'], ['bmc-kvm'])
+            self.assertEqual(metadata['unavailableReason'], '')
+            self.assertNotIn('SYNTHETIC', json.dumps(metadata))
+        for site in ('device.example', 'https://device.example', '8.8.8.8', '127.0.0.1', '169.254.169.254',
+                     'http://192.168.1.20', '192.168.1.20/path', '192.168.1.20:8443',
+                     'https://user:pass@192.168.1.20', 'https://192.168.1.20/#x'):
+            with self.subTest(site=site):
+                row = dict(record, site=site)
+                self.assertIsNone(connections.source_values('general', row, req))
+                metadata = connections.credential_connection_metadata('general', row, [req])
+                self.assertFalse(metadata['adapters']); self.assertTrue(metadata['unavailableReason'])
+        with self.assertRaises(ValueError): connections.endpoint('192.168.1.20')
+        metadata = connections.credential_connection_metadata('general', dict(record, site='192.168.1.20'), [])
+        self.assertIn('No enabled skill', metadata['unavailableReason'])
+
     def test_bmc_password_mapping_session_and_input_still_need_separate_approval(self):
         import connection_sessions
         self.enable()
@@ -210,10 +233,15 @@ class AccessTests(unittest.TestCase):
         self.save_meta()
         req = next(r for r in self.manager.requirements('alice') if r.get('adapter') == 'bmc-kvm')
         self.entry = self.manager.vault.change('alice', [], dict(action='save-entry', name='Lab BMC',
-            site='https://192.168.1.20', authType='password', ignoreCertificateErrors=True, ipmiCipherSuite=3,
+            site='192.168.1.20', authType='password', ignoreCertificateErrors=True, ipmiCipherSuite=3,
             values={'username':'fixture','password':'SYNTHETIC_PASSWORD'}))['key']
         with mock.patch.dict(os.environ, {'PRIME_CONNECTION_CONSOLES_ENABLED':'1'}):
+            before = self.manager.store._load('alice')
+            denied = self.dispatch('request-access', requestId='5'*32, credentialKey=self.entry, requirementKey=req['key'])['accessRequest']
+            self.assertEqual(self.decide(denied, False)['accessRequest']['state'], 'denied')
+            self.assertEqual(self.manager.store._load('alice'), before)
             pending = self.dispatch('request-access', requestId='6'*32, credentialKey=self.entry, requirementKey=req['key'])['accessRequest']
+            self.assertEqual(self.manager.view('alice')['credentialAccessRequests'][0]['endpoint'], 'https://192.168.1.20')
             key = self.decide(pending)['accessRequest']['connectionId']
             worker = mock.Mock(); worker.read.return_value = {'image':'synthetic-png'}
             worker.send.return_value = {'sent': True}

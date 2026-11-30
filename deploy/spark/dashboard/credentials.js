@@ -151,7 +151,7 @@
       }
     };
     type.onchange = render; render(); form.append(secretFields);
-    form.append(el('p', 'For BMC/IPMI, choose Username and password and use the exact private HTTPS address (for example https://192.168.1.20) as Site / app / host. Saved login entries include optional connection compatibility settings.', 'muted'));
+    form.append(el('p', 'For BMC/IPMI, choose Username and password and use a private IPv4 address (192.168.1.20 or https://192.168.1.20) as Site / app / host; connections use HTTPS on port 443. Saved login entries include optional connection compatibility settings. Other websites and APIs need a compatible tool integration before a connection can use their saved login.', 'muted'));
     form.append(el('p', 'Names, site and description help find a match; do not put secrets there. Secrets are encrypted and never returned. Saving alone grants no tool access. OAuth stores client credentials only; it does not perform a sign-in or refresh tokens. Private-key/certificate text is preserved, not executed or validated against a server.', 'muted'));
     const save = el('button', 'Create credential'); save.type = 'submit'; save.disabled = !types.length;
     const cancel = el('button', 'Cancel'); cancel.type = 'button';
@@ -204,8 +204,8 @@
       for (const [id, text] of rows) {const option = el('option', text); option.value = id; field.append(option);}
       field.value = value || rows[0]?.[0] || ''; label.append(field); form.append(label); return field;
     };
-    const sources = (data.credentials || data.requirements.filter(r => r.saved).map(r => ({key: r.key, label: `${r.skillName} · ${r.label}`, adapters: [r.adapter], requirementKey: r.key}))).filter(r => r.adapters.length);
-    const source = select('Saved target or credential', sources.map(r => [r.key, `${r.label}${r.endpoint ? ' · '+r.endpoint : ''}`]), current.credentialKey);
+    const sources = (data.credentials || data.requirements.filter(r => r.saved).map(r => ({key: r.key, label: `${r.skillName} · ${r.label}`, adapters: [r.adapter], requirementKey: r.key})));
+    const source = select('Saved target or credential', sources.map(r => [r.key, `${r.label}${r.endpoint ? ' · '+r.endpoint : ''}${r.adapters.length ? '' : ' · integration unavailable'}`]), current.credentialKey || sources.find(r => r.adapters.length)?.key);
     const req = select('Reviewed credential requirement', [], '');
     const project = select('Allow use in', [['', 'All my chats (explicit user-wide grant)'], ...data.projects.map(p => [p.id, p.name])], current.projectId);
     const httpTransport = select('HTTP credential transport', [['default', `System default (${data.defaultHttpTransport || 'direct'})`],
@@ -237,10 +237,17 @@
       if ([...req.options].some(o => o.value === wanted)) req.value = wanted;
       refreshFields();
     };
-    req.onchange = refreshFields; source.onchange = () => {refreshRequirements(); save.disabled = !req.options.length;}; refreshRequirements();
+    req.onchange = refreshFields;
     form.append(el('p', 'Saving invalidates existing task grants; new tasks receive the new grant. Credential access does not authorize publishing, rebooting or trading. SOL opening, console input and every BMC installation change require separate exact-action approval below. Installation controls use a separate connection and Direct trusted broker; read-only grants never gain write access.', 'muted'));
     const status = el('p', '', 'muted'); status.setAttribute('role', 'status');
-    const save = el('button', current.id ? 'Save connection changes' : 'Add connection'); save.type = 'submit'; save.disabled = !req.options.length;
+    const save = el('button', current.id ? 'Save connection changes' : 'Add connection'); save.type = 'submit';
+    const refreshAvailability = () => {
+      refreshRequirements(); save.disabled = !req.options.length;
+      status.textContent = req.options.length ? '' : sources.length
+        ? sources.find(r => r.key === source.value)?.unavailableReason || 'No enabled skill declares a compatible connection for this credential.'
+        : 'Save a credential in My credentials first, then return here to add its connection.';
+    };
+    source.onchange = refreshAvailability; refreshAvailability();
     form.append(save, status);
     form.onsubmit = async event => {
       event.preventDefault(); save.disabled = true;
@@ -285,14 +292,13 @@
         };
         box.append(remove); body.append(box);
       }
-      if (!data.credentials?.length && !data.requirements.some(r => r.saved)) body.append(el('p', 'Save a reusable target or credentials for a reviewed requirement first.', 'muted'));
       body.append(connectionForm(data));
     } catch (error) {body.replaceChildren(el('p', error.message, 'muted'));}
   }
   function renderAccessRequests(body, rows) {
     if (!rows.length) return;
     const area = el('section'); area.setAttribute('aria-label', 'Credential access requests');
-    area.append(el('strong', 'Prime is requesting credential access'));
+    area.append(el('strong', 'Prime is asking to create a connection'));
     for (const row of rows) {
       const card = el('div', '', 'settings-card'); card.append(el('strong', row.name));
       card.append(el('p', `${row.adapter} → ${row.endpoint}`));
@@ -307,7 +313,7 @@
       card.append(el('p', 'Approval creates this connection and lets the requesting task use it. It does not reveal the secret or approve console input, media, power changes, publishing or trading. Those actions retain their separate controls.', 'muted'));
       const status = el('p'); status.setAttribute('role', 'status');
       const buttons = [];
-      for (const [title, approve] of [['Approve credential access', true], ['Deny credential access', false]]) {
+      for (const [title, approve] of [['Approve connection', true], ['Deny connection', false]]) {
         const button = el('button', title); button.type = 'button'; buttons.push(button);
         button.onclick = async () => {
           buttons.forEach(b => {b.disabled = true;});
@@ -337,7 +343,7 @@
           if (group) {group.open = true; group.scrollIntoView({block: 'start', behavior: 'smooth'});}
         };
       }
-      if (notice) {notice.hidden = !count; notice.textContent = `Review credential access (${count})`;}
+      if (notice) {notice.hidden = !count; notice.textContent = `Review connection request (${count})`;}
     } catch (_) {if (notice) notice.hidden = true;}
     finally {checkingAccess = false;}
   }

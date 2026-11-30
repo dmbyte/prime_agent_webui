@@ -775,8 +775,9 @@ OpenShell HTTP rejects unsupported exceptions without fallback. It skips expiry,
 hostname and CA checks, not network permissions, and risks credential interception.
 See [certificate policy and connection renewal](docs/user-credentials.md).
 
-For BMC/IPMI, use **New credential → Username and password** with the exact
-private HTTPS IPv4 address in Site / app / host. Prime can request approval to
+For BMC/IPMI, use **New credential → Username and password** with a private IPv4
+address or exact HTTPS IPv4 origin in Site / app / host. Bare addresses use HTTPS
+on port 443. Prime can request approval to
 create a connection. Multiple reviewed tool connections can reference this one
 credential, with independent project scope and permissions.
 Changing the shared login or certificate choice invalidates every referring
@@ -784,6 +785,13 @@ connection; no passwords are duplicated per tool. Existing skill-specific entrie
 are preserved under **Previously saved credentials**. The separate BMC creation
 form and empty BMC/IPMI requirement cards are removed; their reviewed adapters
 remain available to the new discovery/approval flow.
+
+**My connections** keeps incompatible credentials visible and explains what
+integration is missing when Add connection is unavailable. Saved website logins
+and arbitrary API keys need an appropriate tool adapter before use. Agent requests
+appear as **Review connection request**, with **Approve connection** and **Deny
+connection** choices. Approval defaults to the requesting task only; denial creates
+no grant. See [credential setup and supported mappings](docs/user-credentials.md).
 
 **Settings → My credentials → New credential** supports username/password,
 API keys, bearer tokens, SSH private keys, OAuth client credentials, client

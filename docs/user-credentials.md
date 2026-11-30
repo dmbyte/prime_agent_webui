@@ -63,7 +63,7 @@ Currently connectable general entries:
 
 - API key or bearer token with site exactly `github.com`, `api.github.com`,
   `https://github.com` or `https://api.github.com`: reviewed GitHub read-only adapter.
-- Username/password with site an exact private IPv4 HTTPS origin on port 443:
+- Username/password with site a private IPv4 address or exact private IPv4 HTTPS origin on port 443:
   existing reviewed BMC adapters. Saved password entries have **Connection
   compatibility → IPMI cipher suite** for an explicit legacy choice.
   Certificate exceptions remain owner-selected; an HTTP
@@ -81,12 +81,24 @@ credential discovery is not authorization to forward it to cloud providers.
 ## Reusable target logins
 
 For new BMC/IPMI logins use **Settings → My credentials → New credential →
-Username and password**. Set Site / app / host to the exact private HTTPS IPv4
-origin, such as `https://192.168.1.20`. Prime discovers that entry and asks for
+Username and password**. Set Site / app / host to a private IPv4 address,
+such as `192.168.1.20` or `https://192.168.1.20`. A bare address is interpreted
+as HTTPS on port 443; it does not enable HTTP, DNS names or other ports.
+The approved endpoint is displayed in full before saving. Prime discovers that entry and asks for
 permission to create the appropriate connection. Manual connection setup remains
 available under **My connections**. Browser, KVM, Redfish and IPMI references can
 share the same encrypted record, not separate password copies. Only reviewed,
 enabled adapters can run; saving a credential grants no task access.
+
+**My connections** lists saved credentials even when no compatible integration
+is installed. Selecting one explains why Add connection is unavailable instead
+of silently hiding the entry. Website passwords and arbitrary API keys can be
+stored, but storage alone does not provide a browser-login or API adapter.
+For an eligible running task, Prime can request a connection: the **Review
+connection request** notice opens its proposed target, operations and scope.
+Choose **Approve connection** to create it, or **Deny connection** to grant no
+access. The default scope is this running task; current-project access for
+24 hours is optional. Approval does not authorize separate console or power actions.
 
 Each connection still has independent enablement, expiry, project scope and
 reviewed operations. Disabling a skill removes its access, without destroying

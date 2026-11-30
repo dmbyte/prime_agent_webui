@@ -233,7 +233,7 @@ def main():
                     assert 'SYNTHETIC_KEY' not in alice.content()
                     new = alice.locator('#newCredential'); new.locator('summary').click()
                     new.get_by_label('Credential name', exact=True).fill('Unified BMC fixture')
-                    new.get_by_label('Site / app / host', exact=True).fill('https://192.168.1.21')
+                    new.get_by_label('Site / app / host', exact=True).fill('192.168.1.21')
                     new.get_by_label('Authentication type', exact=True).select_option('password')
                     new.get_by_label('Username', exact=True).fill('fixture')
                     new.get_by_label('Password', exact=True).fill('SYNTHETIC_UNIFIED_BMC')
@@ -243,10 +243,34 @@ def main():
                     unified.get_by_text('Connection compatibility', exact=True).click()
                     assert unified.get_by_label('IPMI cipher suite', exact=True).input_value() == '17'
                     unified.get_by_label('IPMI cipher suite', exact=True).select_option('3')
+                    previous_card = unified.element_handle()
                     unified.get_by_role('button', name='Save credentials', exact=True).click()
+                    alice.wait_for_function('(node) => !node.isConnected', arg=previous_card)
                     alice.get_by_text('Saved credential · Unified BMC fixture', exact=True).wait_for()
                     assert unified.get_by_label('IPMI cipher suite', exact=True).input_value() == '3'
                     assert 'SYNTHETIC_UNIFIED_BMC' not in alice.content()
+                    add = alice.locator('#connectionSettings form').last
+                    unified_key = next(r['key'] for r in manager.vault.view('alice', []) if r.get('label') == 'Unified BMC fixture')
+                    add.get_by_label('Saved target or credential', exact=True).select_option(unified_key)
+                    assert add.get_by_label('Approved BMC HTTPS IPv4 origin', exact=True).input_value() == 'https://192.168.1.21'
+                    add.get_by_label('Connection name', exact=True).fill('Bare IP connection')
+                    invalid = add.evaluate('(form) => [...form.elements].filter(e => !e.checkValidity()).map(e => [e.getAttribute("aria-label"), e.validationMessage])')
+                    assert not invalid, invalid
+                    with alice.expect_response(lambda response: response.url.endswith('/auth/connections') and response.request.method == 'POST') as created:
+                        add.get_by_role('button', name='Add connection', exact=True).click()
+                    assert created.value.status == 200, created.value.text()
+                    alice.get_by_text('Bare IP connection', exact=True).wait_for()
+                    assert any(r['name'] == 'Bare IP connection' and r['endpoint'] == 'https://192.168.1.21' for r in manager.store._load('alice').values())
+                    unsupported = manager.vault.change('alice', [], dict(action='save-entry', name='Website fixture',
+                        site='login.example.test', authType='password', values={'username':'fixture','password':'SYNTHETIC_WEBSITE'}))['key']
+                    alice.get_by_role('button', name='Refresh requirements').click()
+                    add = alice.locator('#connectionSettings form').last
+                    add.get_by_label('Saved target or credential', exact=True).select_option(unsupported)
+                    assert add.get_by_role('button', name='Add connection', exact=True).is_disabled()
+                    assert 'Website and hostname logins need a compatible tool integration' in add.get_by_role('status').inner_text()
+                    add.get_by_label('Saved target or credential', exact=True).select_option(unified_key)
+                    assert add.get_by_role('button', name='Add connection', exact=True).is_enabled()
+                    assert add.get_by_role('status').inner_text() == ''
                     print('PASS: no dedicated BMC creation or empty requirement cards; legacy data preserved collapsed; unified password creation and explicit IPMI compatibility work')
                     assert all('SYNTHETIC_GENERAL_API' not in p.read_text(errors='ignore') for p in (home/'skill-vault').iterdir())
                     skill_credentials._write(home/'web-auth.json', json.dumps({'users':{'alice':{'enabled':True},'bob':{'enabled':True}}}).encode())
@@ -259,17 +283,26 @@ def main():
                         decision = dict(action='decide-access', id=pending['id'], approve=True, scope='task')
                         assert bob.evaluate("async body=>(await fetch('/auth/connections',{method:'POST',headers:{'Content-Type':'application/json','X-Prime-CSRF':'bob-csrf'},body:JSON.stringify(body)})).status", decision) == 400
                         assert alice.evaluate("async body=>(await fetch('/auth/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status", decision) == 403
-                        alice.get_by_role('button', name='Review credential access (1)', exact=True).wait_for(timeout=15000)
-                        alice.get_by_role('button', name='Review credential access (1)', exact=True).click()
-                        alice.get_by_role('button', name='Approve credential access', exact=True).wait_for()
+                        alice.get_by_role('button', name='Review connection request (1)', exact=True).wait_for(timeout=15000)
+                        alice.get_by_role('button', name='Review connection request (1)', exact=True).click()
+                        alice.get_by_role('button', name='Approve connection', exact=True).wait_for()
                         assert alice.get_by_label('Credential access scope', exact=True).input_value() == 'task'
-                        alice.get_by_role('button', name='Approve credential access', exact=True).click()
-                        alice.get_by_role('button', name='Approve credential access', exact=True).wait_for(state='detached')
+                        alice.get_by_role('button', name='Approve connection', exact=True).click()
+                        alice.get_by_role('button', name='Approve connection', exact=True).wait_for(state='detached')
                         receipt = manager.dispatch(dict(action='access-status', token=token, arguments={'requestId':'f'*32}), 'alice')['accessRequest']
                         assert receipt['state'] == 'approved'
                         assert receipt['connectionId'] in [r['id'] for r in manager.dispatch(dict(action='list',token=token), 'alice')['connections']]
                         assert manager.store._load('alice')[receipt['connectionId']]['taskId'] == task_id
                         assert not manager.view('bob')['credentialAccessRequests']
+                        before = manager.store._load('alice')
+                        manager.dispatch(dict(action='request-access', token=token,
+                            arguments={'requestId':'e'*32,'credentialKey':entry['key'],'requirementKey':match['requirements'][0]['key']}), 'alice')
+                        alice.get_by_role('button', name='Review connection request (1)', exact=True).wait_for(timeout=15000)
+                        alice.get_by_role('button', name='Review connection request (1)', exact=True).click()
+                        alice.get_by_role('button', name='Deny connection', exact=True).click()
+                        alice.get_by_role('button', name='Deny connection', exact=True).wait_for(state='detached')
+                        assert manager.dispatch(dict(action='access-status', token=token, arguments={'requestId':'e'*32}), 'alice')['accessRequest']['state'] == 'denied'
+                        assert manager.store._load('alice') == before
                     assert 'SYNTHETIC_GENERAL_API' not in alice.content()
                     print('PASS: general API/private-key entries, metadata matching, visible owner prompt, CSRF/isolation and live-task approved connection without secret readback')
                 finally: browser.close()
