@@ -16,8 +16,10 @@ on edit retain values; optional saved fields have an explicit clear checkbox.
 Authentication type cannot be changed in place: create a new entry instead.
 There are at most 64 general entries per user, 8192 UTF-8 bytes per secret field,
 80 characters per name, 300 per site/app and 500 per description. Existing
-skill-specific and reusable BMC entries remain intact. BMC targets also have an
-editable description. Delete removes the local entry and revokes its connections,
+skill-specific and reusable BMC entries remain intact under the collapsed
+**Previously saved credentials** section. Empty BMC/IPMI requirement forms and
+the separate BMC creation/import buttons are no longer shown. Reviewed adapter
+definitions remain installed for discovery and approvals. Delete removes the local entry and revokes its connections,
 not the credential at the remote provider or in backups.
 
 ## Agent discovery and approval
@@ -62,8 +64,9 @@ Currently connectable general entries:
 - API key or bearer token with site exactly `github.com`, `api.github.com`,
   `https://github.com` or `https://api.github.com`: reviewed GitHub read-only adapter.
 - Username/password with site an exact private IPv4 HTTPS origin on port 443:
-  existing reviewed BMC adapters. Use reusable BMC targets for the explicit legacy
-  IPMI cipher choice. Certificate exceptions remain owner-selected; an HTTP
+  existing reviewed BMC adapters. Saved password entries have **Connection
+  compatibility → IPMI cipher suite** for an explicit legacy choice.
+  Certificate exceptions remain owner-selected; an HTTP
   approval proposes Direct trusted broker if the saved exception requires it.
 - SSH keys, OAuth client credentials, client certificates and other secrets:
   searchable encrypted storage, **integration pending**. No arbitrary SSH,
@@ -77,12 +80,13 @@ credential discovery is not authorization to forward it to cloud providers.
 
 ## Reusable target logins
 
-**Settings → My credentials → Add reusable BMC target** stores a named HTTPS
-target, username and password once. Under **My connections**, select that saved
-target, a compatible reviewed tool requirement and a project (or explicitly all
-your chats). Repeat for another tool: browser, KVM and Redfish references use the
-same encrypted credential record, not separate password copies. Only adapters
-enabled by the administrator can run; saving a target grants no task access.
+For new BMC/IPMI logins use **Settings → My credentials → New credential →
+Username and password**. Set Site / app / host to the exact private HTTPS IPv4
+origin, such as `https://192.168.1.20`. Prime discovers that entry and asks for
+permission to create the appropriate connection. Manual connection setup remains
+available under **My connections**. Browser, KVM, Redfish and IPMI references can
+share the same encrypted record, not separate password copies. Only reviewed,
+enabled adapters can run; saving a credential grants no task access.
 
 Each connection still has independent enablement, expiry, project scope and
 reviewed operations. Disabling a skill removes its access, without destroying
@@ -91,22 +95,23 @@ invalidate **all** connections/sessions referring to that credential; renew the
 desired connections and start a new task. Deletion likewise revokes every
 reference. One credential cannot silently authenticate to a different endpoint.
 
-Existing skill-specific entries remain usable. **Create reusable target from
-this login** explicitly imports an active user-wide BMC login into one named
-target; the original is preserved, no grants are created, and its certificate
-choice is retained. Project-only records cannot be promoted to user-wide access.
-Future tool grants reference this one target; imports do not link later changes
-back to legacy entries. Nothing is migrated automatically by the installer.
+Existing skill-specific and reusable target entries remain usable and editable
+under **Previously saved credentials**. The old save/import API remains for
+backward compatibility, but has no separate creation button in Settings. Nothing
+is copied, deleted or migrated automatically. Reviewed requirement identities
+and existing grants are unchanged; project-only entries do not become user-wide.
 This is per-user reuse, not credential sharing between accounts. Target name and
 address are visible to the owner; usernames/passwords are never returned.
 
-Reusable targets also have an **IPMI cipher suite** setting: 17 (SHA-256/AES) by
+Saved username/password entries and older reusable targets have an **IPMI cipher
+suite** setting under **Connection compatibility**: 17 (SHA-256/AES) by
 default, or an explicit legacy 3 (SHA-1/AES) compatibility choice. Use 3 only for
 known older hardware on a controlled network; there is no automatic downgrade.
 This is separate from TLS verification and cannot be set by a task. Changing it
 revokes all referring grants; renew connections before starting a new task.
-Existing skill-specific records stay at cipher 17 unless explicitly imported into
-a reusable target and then changed by its owner.
+Older clients that omit the setting preserve its saved value. Other general
+authentication types cannot set it. Legacy skill-specific records stay at17;
+use a new general password entry if an explicit compatibility choice is needed.
 
 ## Skill-specific requirements
 
@@ -122,7 +127,9 @@ Do not claim a connection is tested or operational merely because it is Saved.
 ## User workflow
 
 When an installed/enabled skill declares credentials, its reviewed fields appear
-for the signed-in user. Project-only skills appear when selected in an owned
+for the signed-in user, except dedicated BMC/IPMI setup cards: those use the
+general credential flow above. Their declarations remain available to connection
+discovery and authorization. Project-only skills appear when selected in an owned
 project. Enter the required values and save. Blank fields preserve existing
 values; nonblank entries replace them. Saved values are never displayed or sent
 back to the browser. Delete removes the local record, not the credential at the

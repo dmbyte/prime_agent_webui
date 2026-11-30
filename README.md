@@ -775,11 +775,15 @@ OpenShell HTTP rejects unsupported exceptions without fallback. It skips expiry,
 hostname and CA checks, not network permissions, and risks credential interception.
 See [certificate policy and connection renewal](docs/user-credentials.md).
 
-**Add reusable BMC target** saves a target/login once. Multiple reviewed tool
-connections can reference it, with independent project scope and permissions.
+For BMC/IPMI, use **New credential → Username and password** with the exact
+private HTTPS IPv4 address in Site / app / host. Prime can request approval to
+create a connection. Multiple reviewed tool connections can reference this one
+credential, with independent project scope and permissions.
 Changing the shared login or certificate choice invalidates every referring
 connection; no passwords are duplicated per tool. Existing skill-specific entries
-are preserved and may be explicitly imported into a reusable target.
+are preserved under **Previously saved credentials**. The separate BMC creation
+form and empty BMC/IPMI requirement cards are removed; their reviewed adapters
+remain available to the new discovery/approval flow.
 
 **Settings → My credentials → New credential** supports username/password,
 API keys, bearer tokens, SSH private keys, OAuth client credentials, client
@@ -817,8 +821,9 @@ mappings; other authentication types remain storage-only until an adapter exists
 See [discovery and approval](docs/user-credentials.md#agent-discovery-and-approval).
 See [read-only connections](docs/connections.md) for supported operations,
 restrictions, task revocation, tests and the separate idle-window activation plan.
-Installed bundled BMC requirements are visible to all users; each user saves
-their own values. GitHub requires a reviewed enabled skill declaration as shown
+Installed bundled BMC requirements remain available to connection discovery for
+all users, without separate credential setup cards; each user saves their own
+general credential. GitHub requires a reviewed enabled skill declaration as shown
 in that guide. No passwords are copied between users or automatically granted.
 
 Requests for operating-system tools enter the `Sandbox image change required`
@@ -931,8 +936,9 @@ The package also contains an interactive IPMI Serial-over-LAN adapter, but
 gateway**, including Full mode. It now fails fast with that explanation;
 use the saved-credential **trusted host IPMI/SOL adapter** described in
 [connection extensions](docs/connection-extensions.md), or Redfish/HTML5 KVM.
-It defaults to cipher 17 (an owner-selected reusable target may use legacy encrypted
-cipher 3) and requires explicit approval to open SOL and for each input.
+It defaults to cipher 17 (a saved password entry's Connection compatibility
+settings or an older reusable target may explicitly select encrypted cipher3)
+and requires explicit approval to open SOL and for each input.
 In a separately authorized environment with
 direct IPMI transport, the adapter uses `lanplus`, a private pseudo-terminal,
 and a bounded ANSI/VT100 screen renderer for BIOS and boot text. Inspect

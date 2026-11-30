@@ -261,6 +261,7 @@ class Vault:
                         rows.append(dict(req, fields=[dict(f, configured=bool(stored.get('values', {}).get(f['id'])))
                                                      for f in req['fields']],
                                          status='saved', runtimeAvailable=False, updatedAt=stored.get('updatedAt'),
+                                         **({'ipmiCipherSuite': stored.get('ipmiCipherSuite', 17)} if stored['authType'] == 'password' else {}),
                                          ignoreCertificateErrors=stored.get('ignoreCertificateErrors') is True))
                     else:
                         rows.append({'key': key, 'label': stored['label'], 'skillName': stored['skillName'],
@@ -310,7 +311,7 @@ class Vault:
         return {'saved': action == 'save', 'deleted': action == 'delete'}
 
     def save_entry(self, owner, body):
-        if set(body) - {'action', 'key', 'name', 'description', 'site', 'authType', 'values', 'clearFields', 'ignoreCertificateErrors'}:
+        if set(body) - {'action', 'key', 'name', 'description', 'site', 'authType', 'values', 'clearFields', 'ignoreCertificateErrors', 'ipmiCipherSuite'}:
             raise ValueError('Invalid credential entry request')
         if 'ignoreCertificateErrors' in body and type(body['ignoreCertificateErrors']) is not bool:
             raise ValueError('Certificate setting must be true or false')
@@ -318,6 +319,8 @@ class Vault:
         auth_type = body.get('authType')
         if not isinstance(auth_type, str) or auth_type not in AUTH_TYPES:
             raise ValueError('Select a supported authentication type')
+        if 'ipmiCipherSuite' in body and (auth_type != 'password' or type(body['ipmiCipherSuite']) is not int or body['ipmiCipherSuite'] not in (17, 3)):
+            raise ValueError('Only password entries support IPMI cipher 17 or explicit legacy encrypted cipher 3')
         key = body.get('key', secrets.token_hex(32))
         if not isinstance(key, str) or not re.fullmatch(r'[a-f0-9]{64}', key):
             raise ValueError('Invalid credential reference')
@@ -356,6 +359,7 @@ class Vault:
             saved[key] = dict(kind='credential', authType=auth_type, label=name, description=description,
                               site=site, skillName='Saved credential', values=merged,
                               ignoreCertificateErrors=body.get('ignoreCertificateErrors', old.get('ignoreCertificateErrors') is True),
+                              **({'ipmiCipherSuite': body.get('ipmiCipherSuite', old.get('ipmiCipherSuite', 17))} if auth_type == 'password' else {}),
                               updatedAt=int(time.time()), revision=secrets.token_hex(16))
             self._save(owner, saved)
         return {'key': key, 'saved': True, 'deleted': False}

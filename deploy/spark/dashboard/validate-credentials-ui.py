@@ -152,19 +152,23 @@ def main():
                         assert b'SYNTHETIC_BROWSER_SECRET' not in path.read_bytes()
                     print('PASS: real browser credential and project-scoped connection save/delete, blank secret inputs, metadata-only responses, staged status and two-user isolation')
                     # Same target login backs independently reviewed tool grants.
-                    for adapter in ('bmc-browser', 'bmc-kvm', 'redfish-install'):
+                    for adapter in ('bmc-browser', 'bmc-kvm', 'redfish-install', 'ipmi-sol'):
                         meta['skills']['s_'+adapter] = dict(owner='alice', status='installed', enabled=True,
                             name=adapter, credentialRequirements=[dict(id='bmc', label=adapter, adapter=adapter,
                             fields=[dict(id=x, label=x) for x in ('endpoint','username','password')])])
                     (agent/'webui-metadata.json').write_text(json.dumps(meta))
+                    # Seed a legacy entry as an upgrade fixture, not a new UI path.
+                    manager.vault.change('alice', [], dict(action='save-target', name='Reusable fixture',
+                        values={'endpoint':'https://192.168.1.20','username':'fixture','password':'SYNTHETIC_TARGET_SECRET'}))
                     alice.get_by_role('button', name='Refresh requirements').click()
-                    alice.get_by_text('Add reusable BMC target', exact=True).click()
-                    create = alice.locator('details.settings-card').filter(has=alice.get_by_text('Add reusable BMC target', exact=True))
-                    create.get_by_label('Target name', exact=True).fill('Reusable fixture')
-                    create.get_by_label('Target HTTPS origin', exact=True).fill('https://192.168.1.20')
-                    create.get_by_label('Username', exact=True).fill('fixture')
-                    create.get_by_label('Password', exact=True).fill('SYNTHETIC_TARGET_SECRET')
-                    create.get_by_role('button', name='Save target', exact=True).click()
+                    alice.locator('#previousCredentials > summary').wait_for()
+                    assert not alice.get_by_text('Add reusable BMC target', exact=True).count()
+                    assert not alice.get_by_text('Create reusable target from this login', exact=True).count()
+                    assert not alice.locator('#previousCredentials').evaluate('(node) => node.open')
+                    assert not alice.locator('.credential-card > strong').filter(has_text='bmc-browser · bmc-browser').count()
+                    assert not alice.locator('.credential-card > strong').filter(has_text='bmc-kvm · bmc-kvm').count()
+                    assert not alice.locator('.credential-card > strong').filter(has_text='ipmi-sol · ipmi-sol').count()
+                    alice.locator('#previousCredentials > summary').click()
                     alice.get_by_text('Saved target · Reusable fixture', exact=True).wait_for()
                     for adapter in ('bmc-browser', 'bmc-kvm', 'redfish-install'):
                         form = alice.locator('#connectionSettings form').last
@@ -197,11 +201,12 @@ def main():
                     bob_data = bob.evaluate("async()=>await (await fetch('/auth/connections')).json()")
                     assert not bob_data['credentials'] and not bob_data['connections']
                     target = alice.locator('.credential-card').filter(has=alice.get_by_text('Saved target · Reusable fixture', exact=True))
+                    target.get_by_text('Connection compatibility', exact=True).click()
                     assert target.get_by_label('IPMI cipher suite', exact=True).input_value() == '17'
                     target.get_by_label('IPMI cipher suite', exact=True).select_option('3')
                     target.get_by_label('Ignore certificate errors', exact=True).check()
                     target.get_by_role('button', name='Save credentials', exact=True).click()
-                    alice.get_by_text('Saved target · Reusable fixture', exact=True).wait_for()
+                    alice.get_by_text('Saved target · Reusable fixture', exact=True).wait_for(state='attached')
                     assert target.get_by_label('IPMI cipher suite', exact=True).input_value() == '3'
                     data = alice.evaluate("async()=>await (await fetch('/auth/connections')).json()")
                     assert all(r['status'] == 'unavailable' for r in data['connections'])
@@ -226,6 +231,23 @@ def main():
                     new.get_by_role('button', name='Create credential', exact=True).click()
                     alice.get_by_text('Saved credential · Private key fixture', exact=True).wait_for()
                     assert 'SYNTHETIC_KEY' not in alice.content()
+                    new = alice.locator('#newCredential'); new.locator('summary').click()
+                    new.get_by_label('Credential name', exact=True).fill('Unified BMC fixture')
+                    new.get_by_label('Site / app / host', exact=True).fill('https://192.168.1.21')
+                    new.get_by_label('Authentication type', exact=True).select_option('password')
+                    new.get_by_label('Username', exact=True).fill('fixture')
+                    new.get_by_label('Password', exact=True).fill('SYNTHETIC_UNIFIED_BMC')
+                    new.get_by_role('button', name='Create credential', exact=True).click()
+                    alice.get_by_text('Saved credential · Unified BMC fixture', exact=True).wait_for()
+                    unified = alice.locator('.credential-card').filter(has=alice.get_by_text('Saved credential · Unified BMC fixture', exact=True))
+                    unified.get_by_text('Connection compatibility', exact=True).click()
+                    assert unified.get_by_label('IPMI cipher suite', exact=True).input_value() == '17'
+                    unified.get_by_label('IPMI cipher suite', exact=True).select_option('3')
+                    unified.get_by_role('button', name='Save credentials', exact=True).click()
+                    alice.get_by_text('Saved credential · Unified BMC fixture', exact=True).wait_for()
+                    assert unified.get_by_label('IPMI cipher suite', exact=True).input_value() == '3'
+                    assert 'SYNTHETIC_UNIFIED_BMC' not in alice.content()
+                    print('PASS: no dedicated BMC creation or empty requirement cards; legacy data preserved collapsed; unified password creation and explicit IPMI compatibility work')
                     assert all('SYNTHETIC_GENERAL_API' not in p.read_text(errors='ignore') for p in (home/'skill-vault').iterdir())
                     skill_credentials._write(home/'web-auth.json', json.dumps({'users':{'alice':{'enabled':True},'bob':{'enabled':True}}}).encode())
                     with mock.patch.dict(os.environ, {'PRIME_CONNECTIONS_ENABLED':'1', 'PRIME_CONNECTION_DISCOVERY_ENABLED':'1'}), mock.patch.object(connections, 'process_identity', return_value='fixture-live-process'):

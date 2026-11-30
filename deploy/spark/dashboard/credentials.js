@@ -1,5 +1,6 @@
 /* Credentials never enter app state, localStorage, conversation settings or logs. */
 (() => {
+  const isBmc = row => row.kind === 'bmc-target' || ['redfish-readonly', 'redfish-install', 'bmc-browser', 'bmc-kvm', 'ipmi-sol'].includes(row.adapter);
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -29,8 +30,8 @@
     group.id = 'credentialSettings';
     const summary = el('summary', 'My credentials');
     const body = el('div', '', 'collapsible-body');
-    body.append(el('p', 'Private to your login. Create a credential for a site, application or device, or fill a reviewed skill requirement. Secrets cannot be displayed; blank fields preserve existing values. Keep secrets out of names and descriptions.', 'muted'));
-    body.append(el('p', 'Saving does not grant tool access. Bind reviewed requirements in My connections below. Private browser/KVM and IPMI/SOL require separate administrator activation and validation.', 'muted'));
+    body.append(el('p', 'Private to your login. Use New credential for a site, application or device, including BMC/IPMI logins. Secrets cannot be displayed; blank fields preserve existing values. Keep secrets out of names and descriptions.', 'muted'));
+    body.append(el('p', 'Saving does not grant tool access. Prime can find a likely credential and request your approval to create a connection. You can also manage access in My connections below.', 'muted'));
     const refresh = el('button', 'Refresh requirements'); refresh.type = 'button';
     refresh.onclick = load;
     const list = el('div', '', 'credential-list'); list.setAttribute('aria-live', 'polite');
@@ -58,14 +59,16 @@
       }
       if (row.authTypeLabel) box.append(el('p', row.authTypeLabel, 'muted'));
     }
-    if (row.kind === 'bmc-target') {
+    if (row.kind === 'bmc-target' || row.kind === 'credential' && row.authType === 'password') {
+      const compatibility = el('details'); compatibility.append(el('summary', 'Connection compatibility'));
       const cipherLabel = el('label', 'IPMI cipher suite'); cipher = document.createElement('select');
       cipher.setAttribute('aria-label', 'IPMI cipher suite');
       for (const [value, title] of [[17, '17 — SHA-256 / AES (default)'], [3, '3 — legacy SHA-1 / AES (compatibility exception)']]) {
         const option = el('option', title); option.value = String(value); cipher.append(option);
       }
-      cipher.value = String(row.ipmiCipherSuite ?? 17); cipherLabel.append(cipher); box.append(cipherLabel);
-      box.append(el('p', 'Only this saved target. Cipher 3 uses older SHA-1 authentication but retains AES encryption. No automatic fallback. Independent of certificate verification. Changing it revokes all connections using this target; renew them before starting a new task.', 'muted'));
+      cipher.value = String(row.ipmiCipherSuite ?? 17); cipherLabel.append(cipher); compatibility.append(cipherLabel);
+      compatibility.append(el('p', 'Only used by a compatible IPMI/SOL connection. Cipher 3 uses older SHA-1 authentication but retains AES encryption. No automatic fallback. Independent of certificate verification. Changing it revokes connections using this credential; request fresh approval or renew them.', 'muted'));
+      box.append(compatibility);
     }
     const status = el('p', row.status === 'saved' ? (row.adapter || row.kind === 'bmc-target' || row.kind === 'credential' ? 'Saved · configure access in My connections' : 'Saved · tool integration pending') : row.status === 'inactive' ? 'Inactive requirement · delete stored values if no longer needed' : 'Required values missing');
     status.setAttribute('role', 'status'); box.append(status);
@@ -105,6 +108,7 @@
         await request(row.kind === 'credential' && action === 'save'
           ? {action: 'save-entry', key: row.key, name: targetName.value, description: description.value,
             site: site.value, authType: row.authType, values, ignoreCertificateErrors: certificate.checked,
+            ...(cipher ? {ipmiCipherSuite: Number(cipher.value)} : {}),
             clearFields: [...clears].filter(([, c]) => c.checked).map(([k]) => k)}
           : {action: action === 'save' && row.kind === 'bmc-target' ? 'save-target' : action, key: row.key,
             ...(action === 'save' ? {values, ignoreCertificateErrors: certificate.checked,
@@ -116,16 +120,6 @@
     save.onclick = () => run('save');
     remove.onclick = () => {if (confirm('Delete your saved values for this connection? This does not revoke the credential at its provider.')) run('delete');};
     actions.append(save, remove); box.append(actions);
-    if (row.status === 'saved' && ['redfish-readonly', 'redfish-install', 'bmc-browser', 'bmc-kvm', 'ipmi-sol'].includes(row.adapter) && row.scope !== 'project') {
-      const reuse = el('button', 'Create reusable target from this login'); reuse.type = 'button';
-      reuse.onclick = async () => {
-        const name = prompt('Name for this saved target (the original entry stays unchanged):'); if (!name) return;
-        reuse.disabled = true;
-        try {await request({action: 'save-target', name, sourceKey: row.key}); await load();}
-        catch (error) {status.textContent = error.message; reuse.disabled = false;}
-      };
-      box.append(reuse);
-    }
     return box;
   }
   function secretInput(field) {
@@ -157,6 +151,7 @@
       }
     };
     type.onchange = render; render(); form.append(secretFields);
+    form.append(el('p', 'For BMC/IPMI, choose Username and password and use the exact private HTTPS address (for example https://192.168.1.20) as Site / app / host. Saved login entries include optional connection compatibility settings.', 'muted'));
     form.append(el('p', 'Names, site and description help find a match; do not put secrets there. Secrets are encrypted and never returned. Saving alone grants no tool access. OAuth stores client credentials only; it does not perform a sign-in or refresh tokens. Private-key/certificate text is preserved, not executed or validated against a server.', 'muted'));
     const save = el('button', 'Create credential'); save.type = 'submit'; save.disabled = !types.length;
     const cancel = el('button', 'Cancel'); cancel.type = 'button';
@@ -174,36 +169,25 @@
     };
     box.append(form); return box;
   }
-  function newTarget() {
-    const box = el('details', '', 'settings-card'); box.append(el('summary', 'Add reusable BMC target'));
-    box.append(el('p', 'Save one target, username and password. Each tool still needs its own explicit connection grant; saving alone grants no access.', 'muted'));
-    const form = el('form'), fields = {};
-    for (const [key, title] of [['name', 'Target name'], ['description', 'Description of site / app / purpose'], ['endpoint', 'Target HTTPS origin'], ['username', 'Username'], ['password', 'Password']]) {
-      const label = el('label', title), input = document.createElement('input');
-      input.type = key === 'password' ? 'password' : 'text'; input.required = key !== 'description';
-      input.autocomplete = 'off'; input.setAttribute('aria-label', title); input.maxLength = key === 'name' ? 80 : 8192;
-      label.append(input); form.append(label); fields[key] = input;
-    }
-    const status = el('p'), save = el('button', 'Save target'); save.type = 'submit';
-    form.append(el('p', 'Certificate verification is on by default. You can change it on the saved target.', 'muted'), save, status);
-    form.onsubmit = async event => {
-      event.preventDefault(); save.disabled = true;
-      const values = Object.fromEntries(['endpoint', 'username', 'password'].map(k => [k, fields[k].value]));
-      fields.password.value = '';
-      try {await request({action: 'save-target', name: fields.name.value, description: fields.description.value, values}); await load();}
-      catch (error) {status.textContent = error.message; save.disabled = false;}
-      finally {for (const key of Object.keys(values)) values[key] = '';}
-    };
-    box.append(form); return box;
-  }
   async function load() {
     const list = section(); if (!list) return;
     list.replaceChildren(el('p', 'Loading credential requirements…', 'muted'));
     try {
       const data = await request(); list.replaceChildren();
-      list.append(newCredential(data.credentialTypes || []), newTarget());
-      for (const row of data.credentials) list.append(card(row));
-      if (!data.credentials.length) list.append(el('p', 'No enabled skills currently declare credential requirements.', 'muted'));
+      list.append(newCredential(data.credentialTypes || []));
+      const previous = [];
+      for (const row of data.credentials) {
+        if (isBmc(row) || row.status === 'inactive') {
+          if (row.status === 'saved' || row.status === 'inactive' || row.fields.some(f => f.configured)) previous.push(row);
+        } else list.append(card(row));
+      }
+      if (previous.length) {
+        const legacy = el('details', '', 'settings-card'); legacy.id = 'previousCredentials';
+        legacy.append(el('summary', 'Previously saved credentials'));
+        legacy.append(el('p', 'Existing logins and connections are preserved. These older entries remain editable or removable here; use New credential for new logins. No secrets have been copied or migrated.', 'muted'));
+        previous.forEach(row => legacy.append(card(row))); list.append(legacy);
+      }
+      if (list.children.length === 1) list.append(el('p', 'No saved credentials yet. Use New credential to add one.', 'muted'));
     } catch (error) {list.replaceChildren(el('p', error.message, 'muted'));}
     await loadConnections();
   }

@@ -54,6 +54,26 @@ class EntryTests(unittest.TestCase):
         for i in range(64): self.vault.change('alice', [], dict(body, name=str(i)))
         with self.assertRaises(ValueError): self.vault.change('alice', [], body)
 
+    def test_password_cipher_defaults_preserves_and_rejects_wrong_type_or_owner(self):
+        body = dict(action='save-entry', name='Device', site='https://192.168.1.20',
+                    authType='password', values={'username':'fixture', 'password':'SYNTHETIC_PASSWORD'})
+        key = self.vault.change('alice', [], body)['key']
+        old = self.vault._load('alice')[key]
+        self.assertEqual(old['ipmiCipherSuite'], 17)
+        self.vault.change('alice', [], dict(body, key=key, values={}, ipmiCipherSuite=3))
+        self.vault.change('alice', [], dict(body, key=key, values={}))
+        updated = self.vault._load('alice')[key]
+        self.assertEqual(updated['ipmiCipherSuite'], 3)
+        self.assertNotEqual(updated['revision'], old['revision'])
+        self.assertEqual(updated['values'], old['values'])
+        self.assertEqual(self.vault.view('alice', [])[0]['ipmiCipherSuite'], 3)
+        for bad in ('3', True, 0, 18, None, []):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                self.vault.change('alice', [], dict(body, key=key, ipmiCipherSuite=bad))
+        with self.assertRaises(ValueError): self.vault.change('bob', [], dict(body, key=key, ipmiCipherSuite=3))
+        with self.assertRaises(ValueError):
+            self.vault.change('alice', [], dict(body, authType='api-key', values={'apiKey':'SYNTHETIC'}, ipmiCipherSuite=3))
+
 
 class EntryHTTPTests(unittest.TestCase):
     setUp = CredentialHTTPTests.setUp
@@ -190,7 +210,7 @@ class AccessTests(unittest.TestCase):
         self.save_meta()
         req = next(r for r in self.manager.requirements('alice') if r.get('adapter') == 'bmc-kvm')
         self.entry = self.manager.vault.change('alice', [], dict(action='save-entry', name='Lab BMC',
-            site='https://192.168.1.20', authType='password', ignoreCertificateErrors=True,
+            site='https://192.168.1.20', authType='password', ignoreCertificateErrors=True, ipmiCipherSuite=3,
             values={'username':'fixture','password':'SYNTHETIC_PASSWORD'}))['key']
         with mock.patch.dict(os.environ, {'PRIME_CONNECTION_CONSOLES_ENABLED':'1'}):
             pending = self.dispatch('request-access', requestId='6'*32, credentialKey=self.entry, requirementKey=req['key'])['accessRequest']
@@ -203,6 +223,7 @@ class AccessTests(unittest.TestCase):
                 return self.manager.dispatch(dict(action='call', token=self.token, connection=key, operation=op, arguments=args), 'alice')
             opened = call('kvm.open', {'requestId':'7'*32})
             self.assertTrue(factory.call_args.args[2]['ignoreCertificateErrors'])
+            self.assertEqual(factory.call_args.args[2]['ipmiCipherSuite'], 3)
             self.assertEqual(call('kvm.capture', {'sessionId':opened['sessionId']}), {'image':'synthetic-png'})
             args = dict(sessionId=opened['sessionId'], requestId='8'*32, key='f9')
             approval = call('kvm.input', args)
