@@ -1102,14 +1102,23 @@ upgrade. Never commit credentials, provider settings, sessions, or TLS keys.
 
 ## Updating
 
-**Stay on this branch deliberately.** The Settings WebUI updater follows the
+Software updates are in **Admin → Software updates**, available only to administrators.
+Use **Check compatibility with local model** beside any component to request a saved,
+advisory local-Qwen review before deciding on an upgrade. The review waits for idle
+work, briefly reserves local inference, and never installs software or changes
+OpenShell’s reviewed-version gate. See the [OpenShell 0.1.10 assessment and review
+workflow](docs/updates/openshell-0.1.10-review.md) for tested checks, remaining risks,
+privacy boundaries and qualification requirements. The approved OpenShell pin
+remains **0.1.6**.
+
+**Stay on this branch deliberately.** The Admin WebUI updater follows the
 latest GitHub **release tag**, not `only-qwen38flash`. Using it on this branch
 can select the older release and lose the branch's installed behavior. Use the
 manual branch workflow below until a release explicitly includes these changes.
 The UI version remains the base `0.5.47`; use the branch and Git commit to
 identify this build, not that version alone. No new release is implied.
 
-Administrators can check and install published releases from Settings. Prime
+Administrators can check and install published releases from **Admin → Software updates**. Prime
 Agent updates use the official versioned artifact and verify its published
 SHA256SUMS entry. **The Prime Agent button updates host tools only**, not the
 OpenShell task images. Upstream 0.10.x npm packages can migrate the host launcher

@@ -39,12 +39,12 @@ class IdentityBoundaryTests(unittest.TestCase):
         patch.start(); self.addCleanup(patch.stop)
         self.connection = original
 
-    def request(self, path, *, method='GET', cookie='prime_session=alice-session', extra=None):
+    def request(self, path, *, method='GET', cookie='prime_session=alice-session', extra=None, payload=None):
         connection = self.connection('127.0.0.1', self.server.server_port, timeout=5)
         headers = {'Cookie': cookie, 'X-Prime-User': 'bob', 'X-Prime-Role': 'admin',
                    'Origin': next(iter(api.legacy.ALLOWED_ORIGINS)), 'Content-Type': 'application/json',
                    'X-Prime-CSRF': 'alice-csrf'} | (extra or {})
-        connection.request(method, path, body='{}' if method == 'POST' else None, headers=headers)
+        connection.request(method, path, body=json.dumps(payload or {}) if method == 'POST' else None, headers=headers)
         response = connection.getresponse(); result = response.status, json.loads(response.read())
         connection.close(); return result
 
@@ -82,6 +82,34 @@ class IdentityBoundaryTests(unittest.TestCase):
                 request=mock.Mock(side_effect=OSError('private')))):
             status, body = self.request('/api/tasks')
         self.assertEqual(status, 503); self.assertNotIn('private', json.dumps(body))
+
+    def test_update_reviews_require_real_admin_and_session_csrf(self):
+        with mock.patch.object(api, 'UPDATE_REVIEWS') as reviews:
+            for method in ('GET', 'POST'):
+                self.assertEqual(self.request('/api/admin/update-reviews', method=method, cookie='')[0], 401)
+                self.assertNotIn(self.request('/api/admin/update-reviews', method=method, cookie='prime_session=alice-session; prime_csrf=alice-csrf')[0], (200, 202))
+            reviews.snapshot.assert_not_called()
+            reviews.start.assert_not_called()
+            self.users['users']['alice']['role'] = 'admin'
+            reviews.snapshot.return_value = {}
+            self.assertEqual(self.request('/api/admin/update-reviews')[0], 200)
+            self.assertEqual(self.request('/api/admin/update-reviews', method='POST',
+                             extra={'X-Prime-CSRF':'invalid'})[0], 403)
+            reviews.start.assert_not_called()
+
+    def test_admin_review_post_binds_target_and_does_not_install(self):
+        self.users['users']['alice']['role'] = 'admin'
+        release = {'installed':'0.1.6','latestTag':'v0.1.10'}
+        with mock.patch.object(api, 'release_status', return_value={'openshell':release}), \
+             mock.patch.object(api, 'UPDATE_REVIEWS') as reviews, mock.patch.object(api, 'start_update') as install:
+            reviews.start.return_value = {'status':'queued'}
+            self.assertEqual(self.request('/api/admin/update-reviews', method='POST', cookie='prime_session=alice-session; prime_csrf=alice-csrf',
+                             payload={'kind':'openshell','target':'v0.1.9'})[0], 400)
+            reviews.start.assert_not_called()
+            self.assertEqual(self.request('/api/admin/update-reviews', method='POST', cookie='prime_session=alice-session; prime_csrf=alice-csrf',
+                             payload={'kind':'openshell','target':'v0.1.10'})[0], 202)
+            reviews.start.assert_called_once_with('openshell', release)
+            install.assert_not_called()
 
     def test_nonadmin_cannot_use_legacy_host_controls(self):
         self.assertNotEqual(self.request('/api/activity')[0], 200)

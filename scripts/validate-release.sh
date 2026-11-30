@@ -10,6 +10,7 @@ required=(
   docs/prime-webui-sample.jpg
   deploy/spark/dashboard/api.py
   deploy/spark/dashboard/api_v2.py
+  deploy/spark/dashboard/update_compatibility.py
   deploy/spark/dashboard/app-v2.js
   deploy/spark/dashboard/task-timer.js
   deploy/spark/dashboard/timeout-controls.js

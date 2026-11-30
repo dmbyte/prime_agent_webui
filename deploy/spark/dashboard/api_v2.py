@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
 from runtime_maintenance import admitted
+from update_compatibility import Reviews
 
 SPEC = importlib.util.spec_from_file_location("prime_dashboard_legacy", Path(__file__).with_name("api.py"))
 legacy = importlib.util.module_from_spec(SPEC)
@@ -2743,7 +2744,7 @@ def openshell_update_preflight():
         raise RuntimeError(reason)
 
 
-def release_status():
+def release_status(only=None):
     definitions = {
         "agent": ("PrimeIntellect-ai/prime-agent", "Prime Agent"),
         "webui": ("dmbyte/prime_agent_webui", "Prime WebUI"),
@@ -2751,6 +2752,8 @@ def release_status():
     }
     rows = {}
     for kind, (repository, label) in definitions.items():
+        if only is not None and only != kind:
+            continue
         try:
             result = subprocess.run(["gh", "api", f"repos/{repository}/releases/latest"], capture_output=True, text=True, timeout=15, check=True)
             release = json.loads(result.stdout)
@@ -2784,6 +2787,14 @@ def release_status():
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError, TypeError) as error:
             rows[kind] = {"label": label, "repository": repository, "available": False, "error": "Release check unavailable", "checkedAt": now_iso()}
     return rows
+
+
+def review_busy():
+    with TASK_LOCK:
+        return any(task.get('status') in {'running', 'starting', 'queued', 'stopping'} for task in TASKS.values())
+
+
+UPDATE_REVIEWS = Reviews(legacy.HOME, Path(__file__).parent, review_busy)
 
 
 def start_update(kind, confirmation):
@@ -3035,6 +3046,9 @@ class Handler(legacy.Handler):
             elif path == "/api/providers/catalog":
                 self.require_admin()
                 self.send_json(200, {"providers": provider_catalog()})
+            elif path == "/api/admin/update-reviews":
+                self.require_admin()
+                self.send_json(200, {"reviews": UPDATE_REVIEWS.snapshot()})
             elif path == "/api/admin/releases":
                 self.require_admin()
                 self.send_json(200, {"releases": release_status()})
@@ -3068,6 +3082,7 @@ class Handler(legacy.Handler):
             return
         v2 = {"/api/tasks/extend", "/api/settings", "/api/skills", "/api/tasks/start", "/api/tasks/stop", "/api/tasks/message", "/api/tasks/authorization", "/api/conversations/update", "/api/conversations/delete", "/api/conversations/duplicate", "/api/conversations/promote", "/api/projects/create", "/api/projects/update", "/api/projects/delete", "/api/files/delete", "/api/admin/restart", "/api/admin/retention", "/api/admin/update", "/api/admin/sandboxes", "/api/admin/user-cache", "/api/admin/routing-rules", "/api/admin/skills", "/api/providers/configure", "/api/files/upload"}
         v2.add('/api/projects/skills')
+        v2.add('/api/admin/update-reviews')
         if path not in v2:
             if path == '/api/activity/stop' and self.headers.get('X-Prime-Role') != 'admin':
                 self.send_json(403, {'error': 'Administrator access is required'})
@@ -3183,6 +3198,15 @@ class Handler(legacy.Handler):
                 if payload.get("confirm") != "delete-expired-uploads":
                     raise ValueError("Explicit retention confirmation is required")
                 self.send_json(200, apply_retention(payload.get("days")))
+            elif path == "/api/admin/update-reviews":
+                self.require_admin()
+                kind = str(payload.get('kind', ''))
+                if kind not in {'agent', 'webui', 'openshell'}:
+                    raise ValueError('Unknown software component')
+                release = release_status(only=kind).get(kind, {})
+                if release.get('error') or payload.get('target') != release.get('latestTag'):
+                    raise ValueError('Release changed or unavailable. Refresh releases before reviewing.')
+                self.send_json(202, {'review': UPDATE_REVIEWS.start(kind, release)})
             elif path == "/api/admin/update":
                 self.require_admin()
                 self.send_json(202, start_update(str(payload.get("kind", "")), payload.get("confirm")))
