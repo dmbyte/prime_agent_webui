@@ -28,6 +28,9 @@ CONSOLE_ADAPTERS = {'bmc-browser': ['browser.open', 'browser.capture', 'browser.
                     'bmc-kvm': ['kvm.open', 'kvm.capture', 'kvm.info', 'kvm.input', 'kvm.receipt', 'kvm.close'],
                     'ipmi-sol': ['ipmi.status', 'sol.open', 'sol.read', 'sol.input', 'sol.receipt', 'sol.close']}
 ADAPTERS.update(CONSOLE_ADAPTERS)
+ADAPTERS['website-browser'] = ['web.open', 'web.view', 'web.navigate', 'web.login', 'web.click', 'web.fill', 'web.receipt', 'web.close']
+ADAPTERS['http-api'] = ['api.request', 'api.receipt']
+PUBLIC_ADAPTERS = {'website-browser', 'http-api'}
 
 
 class UnsupportedCertificatePolicy(ValueError):
@@ -76,6 +79,8 @@ def permitted(row, context):
     if context.get('executionMode') == 'deny':
         return False
     mode = context.get('networkMode', 'restricted')
+    if row['adapter'] in PUBLIC_ADAPTERS:
+        return os.environ.get('PRIME_CONNECTION_WEBSITES_ENABLED') == '1' and mode in ('internet', 'full')
     if row['adapter'] == 'redfish-install':
         return (os.environ.get('PRIME_CONNECTION_BMC_WRITES_ENABLED') == '1'
                 and row.get('httpTransport') == 'direct' and mode in ('lan', 'full')
@@ -117,16 +122,24 @@ def credential_connection_metadata(key, record, requirements):
         try:
             target = credential_endpoint(record.get('site', ''))
         except ValueError:
-            reason = 'Password connections currently require a BMC private LAN IPv4 address (for example 192.168.1.20 or https://192.168.1.20). Website and hostname logins need a compatible tool integration.'
+            reason = 'No approved website adapter yet. Ask Prime to propose the website login and operations for your review.'
     elif record.get('authType') in ('api-key', 'bearer-token'):
         if record.get('site') not in ('github.com', 'api.github.com', 'https://github.com', 'https://api.github.com'):
-            reason = 'API key and bearer token connections currently support GitHub only. Other services need a compatible tool integration.'
+            reason = 'No approved API definition for this site. Ask Prime to propose its authentication, endpoints and operations for your review.'
     else:
         reason = 'This authentication type can be saved, but has no installed connection integration yet.'
     if not adapters and not reason:
         reason = 'No enabled skill declares a compatible connection. Enable the required skill before adding a connection.'
+    if not target:
+        for r in requirements:
+            mapped = source_values(key, record, r) if r.get('adapter') in PUBLIC_ADAPTERS else None
+            if mapped:
+                target = mapped['endpoint']; break
+    from connection_websites import profile
     return dict(key=key, label=record['label'], kind='credential', endpoint=target,
-                adapters=adapters, unavailableReason=reason if not adapters else '')
+                adapters=adapters, requirementKeys=[r['key'] for r in requirements if r.get('adapter') in ADAPTERS and source_values(key, record, r) is not None],
+                websiteProfile=profile(target) if 'website-browser' in adapters else None,
+                unavailableReason=reason if not adapters else '')
 
 
 def source_values(key, record, req):
@@ -138,6 +151,18 @@ def source_values(key, record, req):
         return values
     if record.get('kind') == 'credential':
         site = record.get('site', '')
+        if req['adapter'] in PUBLIC_ADAPTERS:
+            from connection_websites import endpoint as website_endpoint
+            try:
+                target = website_endpoint(site)
+            except ValueError:
+                return None
+            config = req.get('definition')
+            if config:
+                if target != config['endpoint'] or record.get('authType') != config['authType']: return None
+            elif req['adapter'] != 'website-browser' or record.get('authType') != 'password':
+                return None
+            return dict(values, endpoint=target)
         if req['adapter'] == 'github-readonly' and record.get('authType') in ('api-key', 'bearer-token'):
             if site in ('github.com', 'api.github.com', 'https://github.com', 'https://api.github.com'):
                 return {'token': values.get('apiKey') or values.get('token', '')}
@@ -159,13 +184,15 @@ class Connections:
         self.vault = credentials.Vault(self.root/'skill-vault')
         self.native = None
         self.sessions = None
+        self.websites = None
 
     def metadata(self):
         path = self.home/'.prime/agent/webui-metadata.json'
         return json.loads(path.read_text()) if path.exists() else {}
 
     def requirements(self, owner):
-        return credentials.catalog(owner, self.home)
+        from connection_definitions import requirements
+        return credentials.catalog(owner, self.home) + requirements(self, owner)
 
     def eligible(self, owner, row, project_id=None, task_id=None):
         req = next((r for r in self.requirements(owner) if r['key'] == row.get('requirementKey', row['credentialKey'])
@@ -178,8 +205,11 @@ class Connections:
         values = source_values(row['credentialKey'], stored, req)
         if values is None:
             return False
-        if req['adapter'] in credentials.BMC_ADAPTERS and values.get('endpoint') != row['endpoint']:
+        if req['adapter'] in credentials.BMC_ADAPTERS | PUBLIC_ADAPTERS and values.get('endpoint') != row['endpoint']:
             return False
+        if req['adapter'] == 'website-browser':
+            from connection_websites import profile
+            if row.get('websiteProfile') != (req.get('definition') or profile(row['endpoint'])): return False
         if row.get('taskId') and (row['taskId'] != task_id or
                 self.metadata().get('tasks', {}).get(task_id, {}).get('status') != 'running'):
             return False
@@ -199,7 +229,7 @@ class Connections:
                     status='ready' if self.eligible(owner, row, row['projectId'], row.get('taskId')) and row['credentialKey'] in saved else 'unavailable',
                     operations=ADAPTERS[row['adapter']]) for key, row in rows.items()],
                 'requirements': [dict(key=r['key'], label=r['label'], skillName=r['skillName'], adapter=r['adapter'],
-                                      saved=r['key'] in saved, projectId=r.get('projectId'))
+                                      saved=r['key'] in saved, projectId=r.get('projectId'), definition=r.get('definition'))
                                  for r in requirements if r.get('adapter') in ADAPTERS],
                 'credentials': ([dict(key=key, label=record['label'], kind='bmc-target', endpoint=record['values']['endpoint'],
                                       adapters=sorted(credentials.BMC_ADAPTERS))
@@ -213,6 +243,7 @@ class Connections:
                              if row.get('owner') == owner],
                 'runtimeEnabled': os.environ.get('PRIME_CONNECTIONS_ENABLED') == '1',
                 'credentialDiscoveryEnabled': os.environ.get('PRIME_CONNECTION_DISCOVERY_ENABLED') == '1',
+                'websiteRuntimeEnabled': os.environ.get('PRIME_CONNECTION_WEBSITES_ENABLED') == '1',
                 'credentialAccessRequests': AccessRequests(self).pending(owner),
                 'bmcWriteRuntimeEnabled': os.environ.get('PRIME_CONNECTION_BMC_WRITES_ENABLED') == '1',
                 'consoleRuntimeEnabled': os.environ.get('PRIME_CONNECTION_CONSOLES_ENABLED') == '1',
@@ -269,6 +300,8 @@ class Connections:
                 http_transport = body.get('httpTransport', rows.get(key, {}).get('httpTransport', 'default'))
                 if http_transport not in ('default', 'direct', 'openshell') or (req['adapter'] in CONSOLE_ADAPTERS and http_transport != 'default'):
                     raise ValueError('Select a supported HTTP transport for a read-only HTTP connection')
+                if req['adapter'] in PUBLIC_ADAPTERS and http_transport != 'default':
+                    raise ValueError('Website and API definitions use their fixed trusted runtime')
                 if req['adapter'] == 'redfish-install' and http_transport != 'direct':
                     raise ValueError('BMC installation requires explicit Direct trusted broker transport')
                 credential_key = body.get('credentialKey')
@@ -280,9 +313,11 @@ class Connections:
                     raise ValueError('Saved credential is not compatible with this requirement')
                 if any(not stored.get(f['id']) for f in req['fields'] if f['required']):
                     raise ValueError('Save the required credentials first')
+                from connection_websites import endpoint as website_endpoint
+                normalize = website_endpoint if req['adapter'] in PUBLIC_ADAPTERS else endpoint
                 target = ('https://api.github.com' if req['adapter'] == 'github-readonly' else
-                          endpoint(body.get('endpoint') or stored.get('endpoint')))
-                if req['adapter'] != 'github-readonly' and endpoint(stored.get('endpoint')) != target:
+                          normalize(body.get('endpoint') or stored.get('endpoint')))
+                if req['adapter'] != 'github-readonly' and normalize(stored.get('endpoint')) != target:
                     raise ValueError('Approved endpoint must match the saved credential endpoint')
                 task_id = body.get('taskId') or None
                 if task_id:
@@ -292,6 +327,9 @@ class Connections:
                 rows[key] = dict(name=name.strip(), credentialKey=credential_key, requirementKey=req['key'], adapter=req['adapter'], projectId=project_id, taskId=task_id, httpTransport=http_transport,
                                  endpoint=target, expiresAt=expiry, enabled=body.get('enabled', True), revision=secrets.token_hex(16),
                                  credentialRevision=record.get('revision', record.get('updatedAt')))
+                if req['adapter'] == 'website-browser':
+                    from connection_websites import profile
+                    rows[key]['websiteProfile'] = req.get('definition') or profile(target)
             else:
                 raise ValueError('Unsupported connection action')
             self.store._save(owner, rows)
@@ -299,6 +337,7 @@ class Connections:
 
     def delete_owner(self, owner):
         self.store.delete_owner(owner)
+        credentials.Vault(self.root/'adapter-definitions').delete_owner(owner)
         # Revoking all capabilities prevents username recreation from reviving grants.
         directory = self.root/'connection-capabilities'
         if directory.exists():
@@ -385,7 +424,7 @@ class Connections:
         claim = self.verify(request.get('token'), expected_owner)
         from connection_access import AccessRequests
         access = AccessRequests(self)
-        if request.get('action') in ('discover', 'request-access', 'access-status'):
+        if request.get('action') in ('discover', 'request-access', 'propose-adapter', 'access-status'):
             if set(request) - {'token', 'action', 'arguments'}:
                 raise ValueError('Invalid credential discovery request')
             return access.dispatch(expected_owner, claim, request['action'], request.get('arguments', {}))
@@ -415,7 +454,14 @@ class Connections:
                 raise ValueError('Connection operation timed out')
             still_authorized()
             return transport(*args) if transport else get_json(*args, ignore_certificate_errors=ignore_certificate_errors)
-        if row['adapter'] == 'redfish-install':
+        if row['adapter'] == 'website-browser':
+            if self.websites is None: raise PermissionError('Website runtime is not activated')
+            result = self.websites.dispatch(request, expected_owner, claim, row,
+                dict(values, ignoreCertificateErrors=ignore_certificate_errors), req.get('definition'))
+        elif row['adapter'] == 'http-api':
+            from connection_definitions import dispatch_api
+            result = dispatch_api(self, request, expected_owner, claim, row, values, req['definition'], still_authorized, ignore_certificate_errors)
+        elif row['adapter'] == 'redfish-install':
             from connection_installation import dispatch
             result = dispatch(self, request, expected_owner, claim, row, values, bounded_transport,
                               still_authorized, ignore_certificate_errors, write_transport)

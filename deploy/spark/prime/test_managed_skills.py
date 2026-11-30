@@ -47,7 +47,7 @@ class ManagedSkillTests(unittest.TestCase):
             catalog.mkdir(parents=True)
             (catalog / "manifest.json").write_text(json.dumps({"skills": [{"name": "cuda", "directory": "cuda", "description": "CUDA help"}]}))
             with mock.patch.object(module.pwd, "getpwnam", return_value=mock.Mock(pw_dir=str(root))), mock.patch.object(module.os, "chown"):
-                module.publish_inventory("alice", state, 1000, 1000)
+                module.publish_inventory("alice", state, 1000, 1000, shared_root=root/'shared')
             rows = json.loads((root / ".prime/agent/skill-inventory.json").read_text())
             self.assertEqual([row["id"] for row in rows["skills"]], ["managed:example", "nvidia:cuda"])
             shared = json.loads((root / '.prime/agent/global-credential-inventory.json').read_text())
@@ -62,10 +62,26 @@ class ManagedSkillTests(unittest.TestCase):
             (skill/'credential-requirements.json').write_text(json.dumps({'version': 1, 'credentials': [
                 {'id': 'personal', 'label': 'Personal', 'fields': [{'id': 'token', 'label': 'Token'}]}]}))
             with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_dir=str(root))), mock.patch.object(module.os, 'chown'):
-                module.publish_inventory('alice', state, 1000, 1000)
+                module.publish_inventory('alice', state, 1000, 1000, shared_root=root/'shared')
             shared = json.loads((root/'.prime/agent/global-credential-inventory.json').read_text())
             self.assertEqual(shared['skills'][0]['credentialRequirements'][0]['adapter'], 'redfish-readonly')
             self.assertEqual(shared['skills'][0]['scope'], 'global')
+
+    def test_shared_only_workflow_publishes_website_requirement_without_personal_copy(self):
+        module=load_installer()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);state=root/'state';(state/'skills').mkdir(parents=True)
+            shared=root/'shared';generation='a'*64
+            skill=shared/generation/'skills/prime-workflows';skill.mkdir(parents=True)
+            (skill/'SKILL.md').write_text('---\nname: prime-workflows\ndescription: Shared helper\n---\n')
+            (shared/'current.json').write_text(json.dumps(dict(scope='global',generation=generation,
+                skills=[dict(id='managed:prime-workflows',name='prime-workflows',slug='prime-workflows')])))
+            with mock.patch.object(module.pwd,'getpwnam',return_value=mock.Mock(pw_dir=str(root))),mock.patch.object(module.os,'chown'):
+                module.publish_inventory('alice',state,1000,1000,shared_root=shared)
+            rows=json.loads((root/'.prime/agent/global-credential-inventory.json').read_text())['skills']
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0]['credentialRequirements'][0]['adapter'],'website-browser')
+            self.assertFalse((state/'skills/prime-workflows').exists())
 
     def test_power_mutations_are_confirmation_gated(self):
         source = (ROOT / "skills/ipmi-redfish-bmc/src/ipmi_redfish_bmc/__init__.py").read_text()

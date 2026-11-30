@@ -1,5 +1,13 @@
 /* Credentials never enter app state, localStorage, conversation settings or logs. */
 (() => {
+  const privateSite = value => {
+    try {
+      const host = new URL(value.includes('://') ? value : `https://${value}`).hostname;
+      const parts = host.split('.').map(Number);
+      return /^\d+\.\d+\.\d+\.\d+$/.test(host) && parts.every(p => p >= 0 && p <= 255) &&
+        (parts[0] === 10 || parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31 || parts[0] === 192 && parts[1] === 168);
+    } catch (_) {return false;}
+  };
   const isBmc = row => row.kind === 'bmc-target' || ['redfish-readonly', 'redfish-install', 'bmc-browser', 'bmc-kvm', 'ipmi-sol'].includes(row.adapter);
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -69,6 +77,10 @@
       cipher.value = String(row.ipmiCipherSuite ?? 17); cipherLabel.append(cipher); compatibility.append(cipherLabel);
       compatibility.append(el('p', 'Only used by a compatible IPMI/SOL connection. Cipher 3 uses older SHA-1 authentication but retains AES encryption. No automatic fallback. Independent of certificate verification. Changing it revokes connections using this credential; request fresh approval or renew them.', 'muted'));
       box.append(compatibility);
+      if (site) {
+        const updateCompatibility = () => {compatibility.hidden = !privateSite(site.value);};
+        site.addEventListener('input', updateCompatibility); updateCompatibility();
+      }
     }
     const status = el('p', row.status === 'saved' ? (row.adapter || row.kind === 'bmc-target' || row.kind === 'credential' ? 'Saved · configure access in My connections' : 'Saved · tool integration pending') : row.status === 'inactive' ? 'Inactive requirement · delete stored values if no longer needed' : 'Required values missing');
     status.setAttribute('role', 'status'); box.append(status);
@@ -151,7 +163,7 @@
       }
     };
     type.onchange = render; render(); form.append(secretFields);
-    form.append(el('p', 'For BMC/IPMI, choose Username and password and use a private IPv4 address (192.168.1.20 or https://192.168.1.20) as Site / app / host; connections use HTTPS on port 443. Saved login entries include optional connection compatibility settings. Other websites and APIs need a compatible tool integration before a connection can use their saved login.', 'muted'));
+    form.append(el('p', 'For a website such as TikTok, choose Username and password and enter its hostname, for example tiktok.com. For an API, choose its authentication method and service hostname. Prime can request your approval to use the credential and propose any needed website/API adapter. BMC/IPMI devices instead use a private IPv4 address such as 192.168.1.20.', 'muted'));
     form.append(el('p', 'Names, site and description help find a match; do not put secrets there. Secrets are encrypted and never returned. Saving alone grants no tool access. OAuth stores client credentials only; it does not perform a sign-in or refresh tokens. Private-key/certificate text is preserved, not executed or validated against a server.', 'muted'));
     const save = el('button', 'Create credential'); save.type = 'submit'; save.disabled = !types.length;
     const cancel = el('button', 'Cancel'); cancel.type = 'button';
@@ -177,7 +189,7 @@
       list.append(newCredential(data.credentialTypes || []));
       const previous = [];
       for (const row of data.credentials) {
-        if (isBmc(row) || row.status === 'inactive') {
+        if (isBmc(row) || row.adapter === 'website-browser' || row.status === 'inactive') {
           if (row.status === 'saved' || row.status === 'inactive' || row.fields.some(f => f.configured)) previous.push(row);
         } else list.append(card(row));
       }
@@ -216,12 +228,15 @@
     const enabled = input('Enable this connection', 'checkbox', ''); enabled.checked = current.enabled !== false;
     const refreshFields = () => {
       const requirement = data.requirements.find(r => r.key === req.value);
-      httpTransport.parentElement.hidden = !requirement || ['bmc-browser', 'bmc-kvm', 'ipmi-sol'].includes(requirement.adapter);
+      httpTransport.parentElement.hidden = !requirement || ['bmc-browser', 'bmc-kvm', 'ipmi-sol', 'website-browser', 'http-api'].includes(requirement.adapter);
       httpTransport.disabled = requirement?.adapter === 'redfish-install';
       if (httpTransport.disabled) httpTransport.value = 'direct';
       const credential = sources.find(r => r.key === source.value);
       if (credential?.endpoint) target.value = credential.endpoint;
       target.readOnly = !!credential?.endpoint;
+      const website = ['website-browser', 'http-api'].includes(requirement?.adapter);
+      const targetTitle = website ? 'Approved website HTTPS origin' : 'Approved BMC HTTPS IPv4 origin';
+      target.parentElement.firstChild.textContent = targetTitle; target.setAttribute('aria-label', targetTitle);
       target.parentElement.hidden = !requirement || requirement.adapter === 'github-readonly';
       target.required = !!requirement && requirement.adapter !== 'github-readonly';
       project.disabled = !!requirement?.projectId;
@@ -230,7 +245,7 @@
     const refreshRequirements = () => {
       const credential = sources.find(r => r.key === source.value), previous = req.value;
       req.replaceChildren();
-      for (const r of data.requirements.filter(r => credential?.adapters.includes(r.adapter) && (!credential.requirementKey || credential.requirementKey === r.key))) {
+      for (const r of data.requirements.filter(r => credential?.adapters.includes(r.adapter) && (!credential.requirementKeys || credential.requirementKeys.includes(r.key)) && (!credential.requirementKey || credential.requirementKey === r.key))) {
         const option = el('option', `${r.skillName} · ${r.label}`); option.value = r.key; req.append(option);
       }
       const wanted = previous || current.requirementKey || current.credentialKey;
@@ -238,11 +253,18 @@
       refreshFields();
     };
     req.onchange = refreshFields;
-    form.append(el('p', 'Saving invalidates existing task grants; new tasks receive the new grant. Credential access does not authorize publishing, rebooting or trading. SOL opening, console input and every BMC installation change require separate exact-action approval below. Installation controls use a separate connection and Direct trusted broker; read-only grants never gain write access.', 'muted'));
+    const review = el('pre'); review.setAttribute('aria-label', 'Connection access details'); form.append(review);
+    const showReview = () => {
+      const requirement = data.requirements.find(r => r.key === req.value), credential = sources.find(r => r.key === source.value);
+      const detail = requirement?.definition || (requirement?.adapter === 'website-browser' ? credential?.websiteProfile : null);
+      review.hidden = !detail; review.textContent = detail ? JSON.stringify(detail, null, 2) : '';
+    };
+    req.onchange = () => {refreshFields(); showReview();};
+    form.append(el('p', 'Saving authorizes the displayed credential and connection scope. Website passwords stay inside the private browser; login and approved-host navigation are allowed. Browser clicks/text entry and API writes require separate action approval. Credential access alone does not authorize publishing, rebooting or trading.', 'muted'));
     const status = el('p', '', 'muted'); status.setAttribute('role', 'status');
     const save = el('button', current.id ? 'Save connection changes' : 'Add connection'); save.type = 'submit';
     const refreshAvailability = () => {
-      refreshRequirements(); save.disabled = !req.options.length;
+      refreshRequirements(); showReview(); save.disabled = !req.options.length;
       status.textContent = req.options.length ? '' : sources.length
         ? sources.find(r => r.key === source.value)?.unavailableReason || 'No enabled skill declares a compatible connection for this credential.'
         : 'Save a credential in My credentials first, then return here to add its connection.';
@@ -272,9 +294,10 @@
     const body = group.querySelector('.collapsible-body');
     try {
       const data = await request(null, '/auth/connections'); body.replaceChildren();
-      body.append(el('p', data.runtimeEnabled ? `Read-only runtime enabled; default HTTP transport: ${data.defaultHttpTransport || 'direct'}. Private adapters: ${data.consoleAdapters?.length ? data.consoleAdapters.join(', ') : 'staged/disabled'}. Connections are scoped to your account and project. Saved does not mean tested.` : 'Staged setup: runtime access is disabled. Saving here does not activate services or interrupt tasks.', 'muted'));
+      body.append(el('p', data.runtimeEnabled ? `Connection runtime enabled; default legacy HTTP transport: ${data.defaultHttpTransport || 'direct'}. Private console adapters: ${data.consoleAdapters?.length ? data.consoleAdapters.join(', ') : 'staged/disabled'}. Connections are scoped to your account and project. Saved does not mean tested.` : 'Staged setup: runtime access is disabled. Saving here does not activate services or interrupt tasks.', 'muted'));
       const refresh = el('button', 'Refresh connections'); refresh.type = 'button'; refresh.onclick = loadConnections; body.append(refresh);
       renderAccessRequests(body, data.credentialAccessRequests || []);
+      body.append(el('p', `Website and API runtime: ${data.websiteRuntimeEnabled ? 'enabled' : 'not activated'}. Prime can propose an adapter and its credential use for your review. Definitions describe destinations and supported operations, not executable code.`, 'muted'));
       const approvals = el('div'); approvals.id = 'connectionApprovals'; body.append(approvals);
       renderApprovals(data.consoleApprovals || []);
       body.append(el('p', `BMC installation write runtime: ${data.bmcWriteRuntimeEnabled ? 'enabled — separate grant and per-action approval required' : 'staged/disabled — administrator activation required'}. No connection is created automatically.`, 'muted'));
@@ -304,7 +327,13 @@
       card.append(el('p', `${row.adapter} → ${row.endpoint}`));
       card.append(el('p', `Operations: ${row.operations.join(', ')}`));
       card.append(el('p', `Task ${row.taskId} · project: ${row.projectName || 'none'} · request expires ${new Date(row.expiresAt*1000).toLocaleTimeString()}`, 'muted'));
-      card.append(el('p', `Transport: ${row.httpTransport}. Certificate verification: ${row.ignoreCertificateErrors ? 'OFF — saved exception; impersonation risk' : 'on'}. IPMI cipher: ${row.ipmiCipherSuite}.`, 'muted'));
+      const website = ['website-browser', 'http-api'].includes(row.adapter);
+      card.append(el('p', `Authentication: ${row.authType || 'saved credential'}. Certificate verification: ${row.ignoreCertificateErrors ? 'OFF — saved exception; impersonation risk' : 'on'}.${website ? '' : ` Transport: ${row.httpTransport}. IPMI cipher: ${row.ipmiCipherSuite}.`}`, 'muted'));
+      if (row.adapterDefinition || row.websiteProfile) {
+        card.append(el('strong', row.newAdapter ? 'Review proposed adapter definition and connection' : 'Review permitted destinations and operations'));
+        card.append(el('pre', JSON.stringify(row.adapterDefinition || row.websiteProfile, null, 2)));
+        card.append(el('p', 'Approval permits this credential to reach the listed authentication destinations. The definition is saved privately for reuse; each connection still requires its own scope and approval. No password, token, cookie or executable code is exposed to Prime.', 'muted'));
+      }
       const label = el('label', 'Credential access scope'), scope = el('select'); scope.setAttribute('aria-label', 'Credential access scope');
       for (const [value, title] of [['task', 'This running task only'], ...(row.projectId ? [['project', 'This project for 24 hours']] : [])]) {
         const option = el('option', title); option.value = value; scope.append(option);
@@ -331,7 +360,8 @@
     if (checkingAccess || document.hidden) return;
     checkingAccess = true;
     try {
-      const data = await request(null, '/auth/connections'), count = data.credentialAccessRequests?.length || 0;
+      const data = await request(null, '/auth/connections'), connections = data.credentialAccessRequests?.length || 0,
+        actions = data.consoleApprovals?.length || 0, count = connections + actions;
       if (!notice && count) {
         notice = el('button'); notice.id = 'credentialAccessNotice'; notice.type = 'button';
         notice.style.cssText = 'position:fixed;top:12px;right:18px;z-index:1000;max-width:85vw';
@@ -343,24 +373,26 @@
           if (group) {group.open = true; group.scrollIntoView({block: 'start', behavior: 'smooth'});}
         };
       }
-      if (notice) {notice.hidden = !count; notice.textContent = `Review connection request (${count})`;}
+      if (notice) {notice.hidden = !count; notice.textContent = connections ? `Review connection request (${connections})` : `Review action request (${actions})`;}
     } catch (_) {if (notice) notice.hidden = true;}
     finally {checkingAccess = false;}
   }
   function renderApprovals(rows) {
     const root = document.getElementById('connectionApprovals'); if (!root) return;
-    root.replaceChildren(el('strong', 'Console and BMC action approvals'));
+    root.replaceChildren(el('strong', 'Website, API and console action approvals'));
     if (!rows.length) root.append(el('p', 'No pending actions. Refresh to check for requests.', 'muted'));
     for (const row of rows) {
       const card = el('div', '', 'settings-card');
       card.append(el('p', `${row.operation} · ${row.name || row.connection} · ${row.endpoint || 'unavailable target'}`));
       card.append(el('p', `Task ${row.taskId} · expires ${new Date(row.expiresAt*1000).toLocaleTimeString()}`, 'muted'));
       card.append(el('pre', JSON.stringify(row.arguments, null, 2)));
-      if (row.operation.startsWith('redfish.') && row.preconditions?.review) {
+      if (row.preconditions?.review) {
         card.append(el('p', 'Prerequisite image and boot configuration:', 'muted'));
         card.append(el('pre', JSON.stringify(row.preconditions.review, null, 2)));
       }
-      card.append(el('p', row.operation.startsWith('redfish.')
+      card.append(el('p', row.operation.startsWith('web.') || row.operation.startsWith('api.')
+        ? 'Review the exact website control or API method/path and input. This action can change account data or publish content. Approval of a saved credential alone does not approve this action.'
+        : row.operation.startsWith('redfish.')
         ? 'Approve only this exact server, system, media URL/resource and action. Mount/eject changes boot media; one-time boot changes the next boot; restart/power-on can interrupt work and start an installer. Image URLs are fetched by the BMC. State changes invalidate approval. An acknowledgement is not proof of successful boot or installation.'
         : 'Only approve if you understand the effect on this server. Keys/text can change BIOS, boot, or the running OS. Never enter passwords through agent console input.', 'muted'));
       for (const [label, approve] of [['Allow once', true], ['Deny', false]]) {

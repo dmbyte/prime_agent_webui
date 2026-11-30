@@ -788,10 +788,17 @@ remain available to the new discovery/approval flow.
 
 **My connections** keeps incompatible credentials visible and explains what
 integration is missing when Add connection is unavailable. Saved website logins
-and arbitrary API keys need an appropriate tool adapter before use. Agent requests
+use **Website login**, including TikTok, rather than BMC/IPMI. Prime can propose
+a website/API adapter definition specifying destinations, authentication and
+operations for owner review. Agent requests
 appear as **Review connection request**, with **Approve connection** and **Deny
 connection** choices. Approval defaults to the requesting task only; denial creates
-no grant. See [credential setup and supported mappings](docs/user-credentials.md).
+no grant. A proposed definition and its connection can be reviewed together;
+approval saves the definition privately and grants only the chosen scope.
+See [website/API connections and activation](docs/website-connections.md) and
+[credential setup](docs/user-credentials.md). Public website/API execution requires
+`PRIME_CONNECTION_WEBSITES_ENABLED=1` on auth, dashboard API and connection broker,
+in addition to existing connection/discovery flags. It does not require BMC privileges.
 
 **Settings → My credentials → New credential** supports username/password,
 API keys, bearer tokens, SSH private keys, OAuth client credentials, client

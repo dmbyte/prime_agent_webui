@@ -61,6 +61,13 @@ service creates connections. No credential contents enter those records.
 
 Currently connectable general entries:
 
+- Username/password for public HTTPS websites, including TikTok: Website login
+  in a private browser, with owner-reviewed login/resource destinations. This is
+  independent of the private-IP BMC adapter. Internet/Full access is required.
+- Owner-reviewed HTTP API definitions: Basic username/password, API keys in
+  X- headers or bearer tokens, fixed methods/paths and selected JSON fields.
+  Prime may submit an adapter proposal and its connection for approval; it
+  cannot install arbitrary code or authorize its own credential use.
 - API key or bearer token with site exactly `github.com`, `api.github.com`,
   `https://github.com` or `https://api.github.com`: reviewed GitHub read-only adapter.
 - Username/password with site a private IPv4 address or exact private IPv4 HTTPS origin on port 443:
@@ -70,7 +77,7 @@ Currently connectable general entries:
   approval proposes Direct trusted broker if the saved exception requires it.
 - SSH keys, OAuth client credentials, client certificates and other secrets:
   searchable encrypted storage, **integration pending**. No arbitrary SSH,
-  generic website-login or raw secret-injection adapter is added by this feature.
+  OAuth exchange or raw secret-retrieval API is provided.
 
 An enabled reviewed skill requirement and compatible task/network policy are
 still required. A guessed service name cannot send a token to another host.
@@ -92,8 +99,9 @@ enabled adapters can run; saving a credential grants no task access.
 
 **My connections** lists saved credentials even when no compatible integration
 is installed. Selecting one explains why Add connection is unavailable instead
-of silently hiding the entry. Website passwords and arbitrary API keys can be
-stored, but storage alone does not provide a browser-login or API adapter.
+of silently hiding the entry. Prime can propose a supported website/API definition
+for your review instead of treating a hostname as a BMC or guessing a requirement.
+Storage alone still grants no access. See [website and API review](website-connections.md).
 For an eligible running task, Prime can request a connection: the **Review
 connection request** notice opens its proposed target, operations and scope.
 Choose **Approve connection** to create it, or **Deny connection** to grant no

@@ -1,6 +1,6 @@
 ---
 name: prime-workflows
-description: Run recoverable coding and BMC installation workflows, or find saved credentials and request owner-approved tool access in Prime. Use for application verification, server installation and missing saved-connection access.
+description: Run recoverable coding and BMC workflows, find saved website/API credentials, or propose adapters and request owner-approved connections in Prime. Use for application verification, server installation, social-site login and missing tool access.
 ---
 
 # Prime workflow adapters
@@ -27,6 +27,10 @@ Do not load all guides for unrelated tasks. Invoke these scripts through Prime's
 When a tool needs a saved credential, read [credentials.md](references/credentials.md)
 for metadata matching, an owner approval prompt and automatic scoped connection
 creation. Do not ask the user to paste secrets into chat.
+For public websites such as TikTok, use the website adapter, not BMC/IPMI.
+Read [websites.md](references/websites.md) for private login and navigation after
+approval, and [adapter-proposals.md](references/adapter-proposals.md) when the
+needed destinations or API operations have no compatible approved definition.
 
 Use a distinct, meaningful step ID for each intended action. Reusing the same
 step returns its retained result, not a fresh execution. An `unknown` result

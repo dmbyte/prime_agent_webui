@@ -37,6 +37,27 @@ class WorkflowTests(unittest.TestCase):
             connection_call.assert_called_with('access-status', arguments={'requestId':record['requestId']})
             with self.assertRaises(ValueError): w.request_access('access', 'c'*64, 'b'*64)
 
+    def test_adapter_proposal_retains_one_request_and_uses_existing_status(self):
+        call=mock.Mock(return_value={'accessRequest':{'state':'pending'}})
+        config=dict(name='Example',kind='website-browser',endpoint='example.com',authType='password')
+        with mock.patch.dict(sys.modules, {'bmc_html5_kvm':types.SimpleNamespace(_connection_call=call)}):
+            w=workflows.CredentialWorkflow(self.root)
+            row=w.propose_adapter('proposal','a'*64,config)
+            self.assertEqual(w.propose_adapter('proposal','a'*64,config),row)
+            call.assert_called_once_with('propose-adapter',arguments={'requestId':row['requestId'],'credentialKey':'a'*64,'definition':config})
+            w.status('proposal');self.assertEqual(call.call_args.args[0],'access-status')
+            with self.assertRaises(ValueError): w.request_access('bad','a'*64,'invented-adapter')
+
+    def test_website_action_resume_is_retained_and_api_arguments_do_not_collide(self):
+        w=workflows.WebsiteWorkflow(self.root)
+        with mock.patch.object(w,'call',side_effect=[{'approvalRequired':True},{'actionReceipt':{'state':'acknowledged'}}]) as call:
+            first=w.api_write('change','c_'+'a'*32,'update',{'name':'Example'})
+            self.assertEqual(first['state'],'approval-required')
+            self.assertEqual(w.api_write('change','c_'+'a'*32,'update',{'name':'Example'}),first)
+            second=w.resume('change');self.assertEqual(second['state'],'returned')
+            self.assertEqual(call.call_args_list[0],call.call_args_list[1])
+            with self.assertRaises(ValueError): w.resume('change')
+
     def test_lost_credential_request_response_does_not_reissue(self):
         connection_call = mock.Mock(side_effect=TimeoutError())
         with mock.patch.dict(sys.modules, {'bmc_html5_kvm': types.SimpleNamespace(_connection_call=connection_call)}):

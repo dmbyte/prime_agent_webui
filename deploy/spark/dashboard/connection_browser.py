@@ -20,16 +20,22 @@ class BrowserCompatibilityError(RuntimeError):
 
 
 class BrowserSession:
+    worker_name = 'connection_browser_worker.py'
+
+    @staticmethod
+    def network_policy(values):
+        host = urlsplit(values['endpoint']).hostname
+        return {'bmc': {'endpoints': [{'host': host, 'port': 443,
+            'tls': 'skip', 'allowed_ips': [host+'/32']}], 'binaries': [{'path': '/usr/lib/chromium/chromium'}]}}
+
     @admitted
     def __init__(self, runtime, name, values, kind, expiry):
         self.runtime, self.name, self.process = runtime, name, None
-        host = urlsplit(values['endpoint']).hostname
         policy = {'version': 1, 'filesystem_policy': {'include_workdir': False,
             'read_only': ['/usr', '/lib', '/etc', '/proc', '/opt/prime-kernel'],
             'read_write': ['/tmp', '/dev/null', '/dev/urandom', '/dev/random', '/dev/shm']},
             'landlock': {'compatibility': 'hard_requirement'},
-            'network_policies': {'bmc': {'endpoints': [{'host': host, 'port': 443,
-                'tls': 'skip', 'allowed_ips': [host+'/32']}], 'binaries': [{'path': '/usr/lib/chromium/chromium'}]}}}
+            'network_policies': self.network_policy(values)}
         self.policy_path = runtime.root/(name+'.policy.json')
         credentials._write(runtime.root/(name+'.json'), json.dumps({'expiresAt': expiry}).encode())
         credentials._write(self.policy_path, json.dumps(policy).encode())
@@ -38,7 +44,7 @@ class BrowserSession:
                 '--policy', str(self.policy_path), '--cpu', '1', '--memory', '2Gi', '--approval-mode', 'manual',
                 '--label', 'prime.connection=true', '--detach', '--no-auto-providers', '--no-tty',
                 '--', '/bin/sleep', str(max(1, int(expiry-time.time())))])
-            code = Path(__file__).with_name('connection_browser_worker.py').read_text()
+            code = Path(__file__).with_name(self.worker_name).read_text()
             self.process = subprocess.Popen(COMMON+['sandbox', 'exec', '--name', name, '--no-login-shell', '--no-tty',
                 '--', '/opt/prime-kernel/bin/python', '-u', '-c', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, start_new_session=True)

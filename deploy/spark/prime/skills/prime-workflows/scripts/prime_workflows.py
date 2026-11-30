@@ -276,6 +276,8 @@ class CredentialWorkflow(Records):
 
     def request_access(self, step, credential_key, requirement_key):
         from bmc_html5_kvm import _connection_call
+        if not all(isinstance(k, str) and re.fullmatch(r'[a-f0-9]{64}', k) for k in (credential_key, requirement_key)):
+            raise ValueError('Use credentialKey and requirement key returned by discovery; otherwise propose an adapter for review')
         with self.lock(step):
             record, fresh = self.begin(step, ['credential-access', credential_key, requirement_key])
             if not fresh:
@@ -290,6 +292,25 @@ class CredentialWorkflow(Records):
                 record.update(state='unknown')
             finally:
                 self.write(step, record)
+            return record
+
+    def propose_adapter(self, step, credential_key, definition):
+        """One owner prompt reviews the definition, credential use and connection."""
+        from bmc_html5_kvm import _connection_call
+        if not isinstance(definition, dict) or len(json.dumps(definition)) > 3000:
+            raise ValueError('Use a bounded declarative adapter definition, never code or secret values')
+        with self.lock(step):
+            record, fresh = self.begin(step, ['adapter-proposal', credential_key, definition])
+            if not fresh: return record
+            record.update(requestId=uuid.uuid4().hex, state='requesting')
+            self.write(step, record)
+            try:
+                response = _connection_call('propose-adapter', arguments={'requestId':record['requestId'],
+                    'credentialKey':credential_key, 'definition':definition})
+                record.update(state='requested', result=response)
+            except Exception:
+                record.update(state='unknown')
+            finally: self.write(step, record)
             return record
 
     def status(self, step):
@@ -313,6 +334,65 @@ class CredentialWorkflow(Records):
             if remaining <= 0:
                 return dict(result, waitTimedOut=True)
             time.sleep(min(5, remaining))
+
+
+class WebsiteWorkflow(Records):
+    """Private website access and retained exact-action review; no secret API."""
+    @staticmethod
+    def call(connection, tool_operation, **arguments):
+        from bmc_html5_kvm import _connection_call, _connection_id
+        return _connection_call('call', connection=_connection_id(connection), operation=tool_operation, arguments=arguments)
+
+    def action(self, step, connection, tool_operation, **arguments):
+        with self.lock(step):
+            record, fresh = self.begin(step, [connection, tool_operation, arguments])
+            if not fresh: return record
+            record.update(connection=connection, operation=tool_operation, arguments=dict(arguments, requestId=uuid.uuid4().hex))
+            return self._send(step, record)
+
+    def _send(self, step, record):
+        record['state'] = 'unknown'; self.write(step, record)
+        try:
+            result = self.call(record['connection'], record['operation'], **record['arguments'])
+            record.update(state='approval-required' if result.get('approvalRequired') else 'returned', result=result)
+        finally: self.write(step, record)
+        return record
+
+    def resume(self, step):
+        with self.lock(step):
+            record = self.read(step)
+            if not record or record.get('state') != 'approval-required':
+                raise ValueError('Resume only a retained pending approval; inspect unknown outcomes without replay')
+            return self._send(step, record)
+
+    def receipt(self, step):
+        record = self.read(step)
+        if not record or 'arguments' not in record: raise ValueError('No retained website/API action')
+        family = record['operation'].split('.')[0]
+        return self.call(record['connection'], family+'.receipt', requestId=record['arguments']['requestId'])
+
+    def wait_for_action(self, step, timeout=600):
+        if type(timeout) is not int or not 1 <= timeout <= 600: raise ValueError('Wait must be 1–600 seconds')
+        deadline=time.monotonic()+timeout
+        while True:
+            result=self.receipt(step)
+            if result.get('actionReceipt',{}).get('state')!='pending': return result
+            remaining=deadline-time.monotonic()
+            if remaining<=0: return dict(result,waitTimedOut=True)
+            time.sleep(min(5,remaining))
+
+    def open(self, step, connection): return self.action(step, connection, 'web.open')
+    def login(self, step, connection, session_id): return self.action(step, connection, 'web.login', sessionId=session_id)
+    def view(self, connection, session_id): return self.call(connection, 'web.view', sessionId=session_id)
+    def navigate(self, connection, session_id, url): return self.call(connection, 'web.navigate', sessionId=session_id, url=url)
+    def click(self, step, connection, session_id, view_id, target):
+        return self.action(step, connection, 'web.click', sessionId=session_id, viewId=view_id, target=target)
+    def fill(self, step, connection, session_id, view_id, target, text):
+        return self.action(step, connection, 'web.fill', sessionId=session_id, viewId=view_id, target=target, text=text)
+    def close(self, connection, session_id): return self.call(connection, 'web.close', sessionId=session_id)
+    def api_read(self, connection, operation): return self.call(connection, 'api.request', operation=operation)
+    def api_write(self, step, connection, operation, body):
+        return self.action(step, connection, 'api.request', operation=operation, body=body)
 
 
 class BMCWorkflow(Records):

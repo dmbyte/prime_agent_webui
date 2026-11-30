@@ -1,5 +1,10 @@
 # Read-only local connections — opt-in pilot
 
+Public website logins and owner-reviewed API adapter proposals are documented
+in [website/API connections](website-connections.md). TikTok uses that runtime,
+not the BMC/private-IP adapters described here. Their independent activation
+flag and owner approval do not broaden these legacy grants.
+
 This page describes the read-only operations and credential boundary. The
 reference Spark defaults to native HTTP substitution, with explicit per-connection
 direct transport available; private browser/KVM/IPMI/SOL adapters are enabled.

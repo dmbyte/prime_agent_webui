@@ -107,7 +107,8 @@ def atomic_replace(source: Path, target: Path, recovery: Path) -> None:
     os.replace(staged, target)
 
 
-def publish_inventory(owner: str, state: Path, uid: int, gid: int) -> None:
+def publish_inventory(owner: str, state: Path, uid: int, gid: int,
+                      shared_root=Path('/usr/local/share/prime-agent/shared-skills')) -> None:
     """Publish metadata only; the WebUI cannot traverse Prime's protected tree."""
     rows = []
     defaults = json.loads(Path(__file__).with_name('managed-credential-requirements.json').read_text())
@@ -148,18 +149,30 @@ def publish_inventory(owner: str, state: Path, uid: int, gid: int) -> None:
 
     # Publish only distribution-managed, installed built-ins for all WebUI users.
     # Never promote personal manifests or an owner's uploaded skills to global.
-    shared = []
-    for row in rows:
+    # Lazy shared helpers may intentionally have no copy in an owner's skill
+    # directory. The trusted published registry is also installed inventory.
+    published = []
+    registry = shared_root/'current.json'
+    if registry.is_file() and not registry.is_symlink():
+        payload = json.loads(registry.read_text())
+        generation = payload.get('generation', '')
+        if payload.get('scope') != 'global' or not re.fullmatch(r'[a-f0-9]{64}', generation):
+            raise ValueError('Invalid published shared registry')
+        published = [r for r in payload.get('skills', [])
+                     if r.get('slug') in BUNDLED_SKILLS and
+                     (shared_root/generation/'skills'/r['slug']/'SKILL.md').is_file()]
+    shared = {}
+    for row in [*rows, *published]:
         slug = row.get('slug')
         if row['id'] != f'managed:{slug}' or slug not in BUNDLED_SKILLS or slug not in defaults:
             continue
-        shared.append(dict(id=row['id'], name=row['name'], scope='global',
+        shared[row['id']] = dict(id=row['id'], name=row['name'], scope='global',
                            credentialRequirements=credential_declarations.declarations(
-                               {'version': 1, 'credentials': defaults[slug]})))
+                               {'version': 1, 'credentials': defaults[slug]}))
     descriptor, temporary = tempfile.mkstemp(prefix='.global-credentials-', dir=target.parent)
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
-            json.dump({'version': 1, 'scope': 'global', 'skills': shared}, output)
+            json.dump({'version': 1, 'scope': 'global', 'skills': list(shared.values())}, output)
         os.chmod(temporary, 0o600)
         os.chown(temporary, uid, gid)
         os.replace(temporary, target.with_name('global-credential-inventory.json'))

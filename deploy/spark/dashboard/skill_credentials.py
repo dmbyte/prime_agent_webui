@@ -91,7 +91,7 @@ def declarations(value):
         normalized = {'id': key, 'label': label.strip(), 'description': description, 'fields': clean}
         if 'adapter' in row:
             adapter = row['adapter']
-            expected = {'github-readonly': {'token'}, **{key: {'endpoint', 'username', 'password'}
+            expected = {'github-readonly': {'token'}, 'website-browser': {'endpoint', 'username', 'password'}, **{key: {'endpoint', 'username', 'password'}
                         for key in BMC_ADAPTERS}}
             if not isinstance(adapter, str) or adapter not in expected or names != expected[adapter]:
                 raise ValueError('Unsupported credential adapter or fields')

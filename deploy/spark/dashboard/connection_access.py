@@ -21,9 +21,14 @@ class AccessRequests(Approvals):
         if os.environ.get('PRIME_CONNECTION_DISCOVERY_ENABLED') != '1' or (claim is not None and not claim.get('discovery')):
             raise PermissionError('Credential discovery is not enabled for this task')
 
-    def spec(self, owner, claim, credential_key, requirement_key):
-        from connections import ADAPTERS, CONSOLE_ADAPTERS, permitted, source_values, endpoint
-        req = next((r for r in self.manager.requirements(owner) if r['key'] == requirement_key and r.get('adapter') in ADAPTERS), None)
+    def spec(self, owner, claim, credential_key, requirement_key, definition=None):
+        from connections import ADAPTERS, CONSOLE_ADAPTERS, PUBLIC_ADAPTERS, permitted, source_values, endpoint
+        if definition is not None:
+            from connection_definitions import requirement
+            req = requirement(definition)
+            if req['key'] != requirement_key: raise ValueError('Adapter definition identity changed')
+        else:
+            req = next((r for r in self.manager.requirements(owner) if r['key'] == requirement_key and r.get('adapter') in ADAPTERS), None)
         if not req or req.get('scope') == 'project' and req.get('projectId') != claim['projectId']:
             raise ValueError('Reviewed requirement unavailable in this project')
         record = self.manager.vault._load(owner).get(credential_key, {})
@@ -31,14 +36,20 @@ class AccessRequests(Approvals):
         if values is None or any(not values.get(f['id']) for f in req['fields'] if f['required']):
             raise ValueError('No compatible saved credential')
         transport = 'direct' if (req['adapter'] == 'redfish-install' or
-                    req['adapter'] not in CONSOLE_ADAPTERS and record.get('ignoreCertificateErrors') is True) else 'default'
+                    req['adapter'] not in CONSOLE_ADAPTERS.keys() | PUBLIC_ADAPTERS and record.get('ignoreCertificateErrors') is True) else 'default'
         if not permitted({'adapter': req['adapter'], 'httpTransport': transport}, claim['authorization']):
             raise PermissionError('Task policy does not allow this adapter')
-        target = 'https://api.github.com' if req['adapter'] == 'github-readonly' else endpoint(values.get('endpoint'))
-        return dict(credentialKey=credential_key, credentialRevision=record.get('revision', record.get('updatedAt')),
+        from connection_websites import endpoint as website_endpoint, profile
+        normalize = website_endpoint if req['adapter'] in PUBLIC_ADAPTERS else endpoint
+        target = 'https://api.github.com' if req['adapter'] == 'github-readonly' else normalize(values.get('endpoint'))
+        result = dict(credentialKey=credential_key, credentialRevision=record.get('revision', record.get('updatedAt')),
                     requirementKey=req['key'], adapter=req['adapter'], endpoint=target, httpTransport=transport,
                     ignoreCertificateErrors=record.get('ignoreCertificateErrors') is True,
                     ipmiCipherSuite=record.get('ipmiCipherSuite', 17))
+        if definition is not None: result['adapterDefinition'] = req['definition']
+        elif req.get('definition'): result['reviewedDefinition'] = req['definition']
+        elif req['adapter'] == 'website-browser': result['websiteProfile'] = profile(target)
+        return result
 
     def discover(self, owner, claim, args):
         from connections import ADAPTERS, permitted
@@ -91,7 +102,7 @@ class AccessRequests(Approvals):
         claim = self.manager.active_claim(owner, row['taskId'])
         if not claim.get('discovery') or claim['digest'] != row['claimDigest']:
             raise PermissionError('Original task grant is no longer active')
-        if self.spec(owner, claim, row['spec']['credentialKey'], row['spec']['requirementKey']) != row['spec']:
+        if self.spec(owner, claim, row['spec']['credentialKey'], row['spec']['requirementKey'], row['spec'].get('adapterDefinition')) != row['spec']:
             raise ValueError('Credential or requirement changed; approval invalidated')
         return claim
 
@@ -101,20 +112,25 @@ class AccessRequests(Approvals):
         return {'accessRequest': {'id': path.stem, 'requestId': row['requestId'], 'state': state,
                 'connectionId': row.get('connectionId') if state == 'approved' else None,
                 'approvalRequired': state == 'pending',
-                'message': 'Review credential access in Settings → My connections. Do not create a replacement request to bypass denial or expiry.'}}
+                'message': 'Review the connection request in Settings → My connections. Approval authorizes this credential and creates the scoped connection. Do not create a replacement request to bypass denial or expiry.'}}
 
     def dispatch(self, owner, claim, action, args):
         self.enabled(claim)
         if not isinstance(args, dict): raise ValueError('Invalid discovery arguments')
         if action == 'discover': return self.discover(owner, claim, args)
-        expected = {'requestId'} if action == 'access-status' else {'requestId', 'credentialKey', 'requirementKey'}
+        expected = {'requestId'} if action == 'access-status' else {'requestId', 'credentialKey', 'definition'} if action == 'propose-adapter' else {'requestId', 'credentialKey', 'requirementKey'}
         if set(args) != expected: raise ValueError('Invalid access request')
+        proposal = None
+        if action == 'propose-adapter':
+            from connection_definitions import requirement
+            req = requirement(args['definition']); proposal = req['definition']
+            args = dict(requestId=args['requestId'], credentialKey=args['credentialKey'], requirementKey=req['key'])
         path = self.path_for(owner, claim, args['requestId'])
         with self.lock():
             if path.exists():
                 row = json.loads(credentials._read(path))
                 if row['claimDigest'] != claim['digest']: raise PermissionError('Original task grant changed')
-                if action == 'request-access' and any(args[k] != row['spec'][k] for k in ('credentialKey', 'requirementKey')):
+                if action in ('request-access', 'propose-adapter') and (any(args[k] != row['spec'][k] for k in ('credentialKey', 'requirementKey')) or proposal != row['spec'].get('adapterDefinition')):
                     raise ValueError('Request ID is bound to a different credential or tool')
                 if row['state'] in ('pending', 'approved'):
                     try:
@@ -128,7 +144,7 @@ class AccessRequests(Approvals):
                         return self.result(path, dict(row, state='invalidated'))
                 return self.result(path, row)
             if action == 'access-status': raise ValueError('Access request not found')
-            spec = self.spec(owner, claim, args['credentialKey'], args['requirementKey'])
+            spec = self.spec(owner, claim, args['credentialKey'], args['requirementKey'], proposal)
             records = list(self.root.glob('g_*.json'))
             if len(records) >= 4096: raise ValueError('Credential approval storage full; administrator review required')
             pending = [json.loads(credentials._read(p)) for p in records]
@@ -153,6 +169,9 @@ class AccessRequests(Approvals):
                 project = self.manager.metadata().get('projects', {}).get(row['projectId'], {})
                 result.append(dict(id=path.stem, name=record['label'], taskId=row['taskId'], projectId=row['projectId'],
                     projectName=project.get('name'), expiresAt=row['expiresAt'], operations=ADAPTERS[row['spec']['adapter']],
+                    adapterDefinition=row['spec'].get('adapterDefinition') or row['spec'].get('reviewedDefinition'),
+                    newAdapter=bool(row['spec'].get('adapterDefinition')),
+                    websiteProfile=row['spec'].get('websiteProfile'), authType=record.get('authType'),
                     **{k: row['spec'][k] for k in ('adapter', 'endpoint', 'httpTransport', 'ignoreCertificateErrors', 'ipmiCipherSuite')}))
             return result
 
@@ -176,6 +195,9 @@ class AccessRequests(Approvals):
             spec = row['spec']
             with credentials.LOCK:
                 self.current(owner, row)
+                if spec.get('adapterDefinition'):
+                    from connection_definitions import approve as approve_definition
+                    approve_definition(self.manager, owner, spec['adapterDefinition'])
                 record = self.manager.vault._load(owner)[spec['credentialKey']]
                 body = dict(action='save', name=(record['label']+' · '+spec['adapter'])[:80],
                             credentialKey=spec['credentialKey'], requirementKey=spec['requirementKey'],

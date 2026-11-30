@@ -90,7 +90,8 @@ if __name__ == '__main__':
         raise SystemExit('Unsupported connection HTTP transport')
     native = None
     if (os.environ.get('PRIME_CONNECTION_HTTP_TRANSPORT', 'direct') == 'openshell'
-            or os.environ.get('PRIME_CONNECTION_CONSOLES_ENABLED') == '1'):
+            or os.environ.get('PRIME_CONNECTION_CONSOLES_ENABLED') == '1'
+            or os.environ.get('PRIME_CONNECTION_WEBSITES_ENABLED') == '1'):
         from connection_native import NativeRuntime
         native = NativeRuntime(manager.root/'connection-runtime', os.environ['PRIME_CONNECTION_IMAGE_MANIFEST'])
         native.reap(startup=True)
@@ -99,11 +100,16 @@ if __name__ == '__main__':
         if os.environ.get('PRIME_CONNECTION_CONSOLES_ENABLED') == '1':
             from connection_sessions import Sessions
             manager.sessions = Sessions(manager, native)
+        if os.environ.get('PRIME_CONNECTION_WEBSITES_ENABLED') == '1':
+            from connection_websites import WebsiteSessions
+            manager.websites = WebsiteSessions(manager, native)
         def reap():
             while not stopping.wait(5):
                 try:
                     if manager.sessions:
                         manager.sessions.reap()
+                    if manager.websites:
+                        manager.websites.reap()
                     native.reap()
                 except Exception:
                     print('{"event":"connection_cleanup_failed"}', flush=True)
@@ -120,5 +126,7 @@ if __name__ == '__main__':
         server.server_close()
         if manager.sessions:
             manager.sessions.reap(all_sessions=True)
+        if manager.websites:
+            manager.websites.reap(all_sessions=True)
         if native:
             native.reap(startup=True)

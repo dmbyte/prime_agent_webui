@@ -5,9 +5,13 @@
 When a tool lacks a saved connection, use `prime-workflows`' CredentialWorkflow
 and `references/credentials.md` to search only relevant credential metadata and
 request owner approval. The WebUI creates a scoped connection after approval;
-secrets never enter model context. Do not paste credentials, auto-approve, guess
-an unsupported adapter, or bypass denied/expired requests with new IDs. Keep
-credential metadata local; credential access is not external-inference consent.
+secrets never enter model context. Do not paste credentials, auto-approve or
+bypass denied/expired requests with new IDs. Keep credential metadata local;
+credential access is not external-inference consent.
+Public websites such as TikTok use WebsiteWorkflow, not BMC/IPMI. If no compatible
+requirement exists, use CredentialWorkflow.propose_adapter with the reviewed
+declarative website/API schema; the owner reviews the definition and credential
+use together. Never guess requirement keys or probe invented creation actions.
 
 For coding build/test/artifact/preview work and BMC installation observation,
 load the installed `prime-workflows` skill. Prefer its bounded helpers over

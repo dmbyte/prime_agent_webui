@@ -267,14 +267,14 @@ def main():
                     add = alice.locator('#connectionSettings form').last
                     add.get_by_label('Saved target or credential', exact=True).select_option(unsupported)
                     assert add.get_by_role('button', name='Add connection', exact=True).is_disabled()
-                    assert 'Website and hostname logins need a compatible tool integration' in add.get_by_role('status').inner_text()
+                    assert 'Ask Prime to propose' in add.get_by_role('status').inner_text()
                     add.get_by_label('Saved target or credential', exact=True).select_option(unified_key)
                     assert add.get_by_role('button', name='Add connection', exact=True).is_enabled()
                     assert add.get_by_role('status').inner_text() == ''
                     print('PASS: no dedicated BMC creation or empty requirement cards; legacy data preserved collapsed; unified password creation and explicit IPMI compatibility work')
                     assert all('SYNTHETIC_GENERAL_API' not in p.read_text(errors='ignore') for p in (home/'skill-vault').iterdir())
                     skill_credentials._write(home/'web-auth.json', json.dumps({'users':{'alice':{'enabled':True},'bob':{'enabled':True}}}).encode())
-                    with mock.patch.dict(os.environ, {'PRIME_CONNECTIONS_ENABLED':'1', 'PRIME_CONNECTION_DISCOVERY_ENABLED':'1'}), mock.patch.object(connections, 'process_identity', return_value='fixture-live-process'):
+                    with mock.patch.dict(os.environ, {'PRIME_CONNECTIONS_ENABLED':'1', 'PRIME_CONNECTION_DISCOVERY_ENABLED':'1', 'PRIME_CONNECTION_WEBSITES_ENABLED':'1'}), mock.patch.object(connections, 'process_identity', return_value='fixture-live-process'):
                         token = manager.issue('alice', task_id, project_id, {'profile':'network-operations','networkMode':'full','executionMode':'task','role':'user'})
                         matches = manager.dispatch(dict(action='discover', token=token, arguments={'query':'github.com','authType':'api-key'}), 'alice')['candidates']
                         match = next(r for r in matches if r['credentialKey'] == entry['key'])
@@ -303,6 +303,29 @@ def main():
                         alice.get_by_role('button', name='Deny connection', exact=True).wait_for(state='detached')
                         assert manager.dispatch(dict(action='access-status', token=token, arguments={'requestId':'e'*32}), 'alice')['accessRequest']['state'] == 'denied'
                         assert manager.store._load('alice') == before
+                        definition = dict(name='Website review fixture', kind='website-browser', endpoint='login.example.test',
+                            authType='password', loginPath='/login', usernameSelector='input[name=username]')
+                        before = manager.store._load('alice')
+                        for nonce, approved in [('c'*32,False),('d'*32,True)]:
+                            pending = manager.dispatch(dict(action='propose-adapter',token=token,
+                                arguments={'requestId':nonce,'credentialKey':unsupported,'definition':definition}),'alice')['accessRequest']
+                            alice.get_by_role('button',name='Review connection request (1)',exact=True).wait_for(timeout=15000)
+                            alice.get_by_role('button',name='Review connection request (1)',exact=True).click()
+                            area = alice.get_by_role('region',name='Credential access requests')
+                            area.get_by_text('Review proposed adapter definition and connection',exact=True).wait_for()
+                            assert 'login.example.test' in area.inner_text() and 'IPMI cipher' not in area.inner_text()
+                            area.get_by_role('button',name='Approve connection' if approved else 'Deny connection',exact=True).click()
+                            area.wait_for(state='detached')
+                            result = manager.dispatch(dict(action='access-status',token=token,arguments={'requestId':nonce}),'alice')['accessRequest']
+                            assert result['state'] == ('approved' if approved else 'denied')
+                            if not approved: assert manager.store._load('alice') == before
+                        add = alice.locator('#connectionSettings form').last
+                        add.get_by_label('Saved target or credential',exact=True).select_option(unsupported)
+                        assert add.get_by_label('Approved website HTTPS origin',exact=True).input_value() == 'https://login.example.test'
+                        assert add.get_by_role('button',name='Add connection',exact=True).is_enabled()
+                        assert not manager.view('bob')['credentialAccessRequests']
+                        assert not any(r.get('definition') for r in manager.requirements('bob'))
+                        print('PASS: agent website definition proposal, visible destination/auth review, owner deny/approve, automatic scoped connection and subsequent manual setup; no BMC restriction or secret exposure')
                     assert 'SYNTHETIC_GENERAL_API' not in alice.content()
                     print('PASS: general API/private-key entries, metadata matching, visible owner prompt, CSRF/isolation and live-task approved connection without secret readback')
                 finally: browser.close()
