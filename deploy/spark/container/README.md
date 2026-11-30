@@ -43,7 +43,7 @@ fallback; otherwise the global credential is used. The gateway validates file
 ownership, type, mode, and size, refuses symlinks, serializes refreshes, and
 refreshes once on an upstream 401.
 
-The `only-qwen38flash` branch disables the retained Nemotron provider by default;
+The `main` branch disables the retained Nemotron provider by default;
 it does not require two resident local inference services. See the root README
 and model-routing guide for low/high effort on the single Qwen engine.
 

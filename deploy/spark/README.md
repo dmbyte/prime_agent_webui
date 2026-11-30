@@ -1,21 +1,22 @@
 # DGX Spark deployment
 
-This tree is the reviewable source for the `only-qwen38flash` Spark profile.
+This tree is the reviewable source for the `main` Spark profile.
 Secrets are intentionally absent. Qwen is both orchestrator and implementation
 model; Nemotron service/model artifacts are retained but disabled on migrated
 systems. A new installation needs only Qwen, not both engines.
 
 The active model API binds only to `127.0.0.1:30001`. Prime defaults to
-`spark-qwen/qwen3.8-flash-next` UD-IQ4_XS with adaptive subtask effort in the
-WebUI. One Qwen slot has 262,144 total context tokens and Q8 K/V cache. The PLE
-table is read directly from NVMe on demand; shared-Q8 MTP drafts two tokens at
-a time. Its confidence cutoff remains disabled. See the
-[root comparison and exact recipe](../../README.md#why-one-qwen-model-instead-of-two-local-models)
-for measured memory/throughput, benefits and concurrency tradeoffs.
+`spark-qwen/qwen3.8-flash-next` using the reviewed FP4 GB10/b12x runtime,
+adaptive effort and 262,144 context tokens. See the
+[exact FP4 installation and rollback profile](vllm-qwen38/README.md) for pinned
+weights, runtime, cache precision and memory limits. IQ4_XS/Q8 is the retained
+alternative, not the active default. See the
+[root comparison](../../README.md#why-one-qwen-model-instead-of-two-local-models)
+for measured accuracy/performance and concurrency tradeoffs.
 
 ## Production install sequence
 
-Start from a clean checkout of `only-qwen38flash` on the DGX Spark owner
+Start from a clean checkout of `main` on the DGX Spark owner
 account. The `v0.5.47` release tag has older dual-model defaults; it is not this
 branch. Source/model artifacts for the pinned Qwen runtime must be staged first.
 
@@ -24,9 +25,9 @@ branch. Source/model artifacts for the pinned Qwen runtime must be staged first.
 2. On an existing dual-model installation, back up Qwen config/start script,
    stop and disable Nemotron, and set its Docker restart policy to `no`.
    Retain its artifacts. Skip Nemotron entirely on fresh installations.
-3. Install Qwen 3.8 Flash-Next from `deploy/spark/llama-qwen38/README.md` and
-   confirm `http://127.0.0.1:30001/v1/models` responds. Qwen 3.8 is the only
-   shipped Qwen local runtime for this release.
+3. Install the reviewed FP4 runtime from `deploy/spark/vllm-qwen38/README.md`
+   and confirm `http://127.0.0.1:30001/v1/models` responds. Keep the IQ4 runtime
+   stopped if retained for rollback; the two use the same endpoint.
 4. Copy `deploy/spark/prime/models.json` and
    `deploy/spark/prime/settings.json` into `~/.prime/agent/` so the WebUI and
    Prime default to Qwen/Auto on a fresh installation. On an existing install,
@@ -38,7 +39,7 @@ branch. Source/model artifacts for the pinned Qwen runtime must be staged first.
    `prime-runner` gateway access.
 6. Run `deploy/spark/prime/install-skills.sh` to install the pinned 366-skill
    NVIDIA catalog for global, lazy-routed use. The command also refreshes the
-   five managed skills and retains replaced content in recovery storage.
+   bundled managed skills and retains replaced content in recovery storage.
 7. Restart `prime-dashboard-api.service` and run `deploy/spark/prime/validate.sh`.
 
 The expected steady state is:
@@ -46,7 +47,7 @@ The expected steady state is:
 - `prime-dashboard-api`, `prime-web`, `prime-model-gateway`,
   `prime-runner-broker`, and `openshell-gateway` active.
 - `vllm-nemotron35` stopped/disabled (or absent on a new install).
-- `llama-qwen38` active on `127.0.0.1:30001`.
+- `vllm-qwen38` active on `127.0.0.1:30001`; `llama-qwen38` stopped if retained.
 - `prime-kvm-broker` and `prime-hosting-broker` active; their dedicated service
   sandboxes are created only on demand. Hosting exposes only explicitly staged
   public content over LAN HTTP; see [hosting controls](../../docs/lan-web-hosting.md).
@@ -57,7 +58,7 @@ Launch the configured workspace with `prime-dgx`. Prime is pinned at the
 installed version until an update is deliberately reviewed and validated.
 
 WebUI tasks run as ephemeral NVIDIA OpenShell sandboxes through the local Docker
-driver. The deployment pins OpenShell `0.1.5`, applies hard Landlock
+driver. The deployment pins OpenShell `0.1.6`, applies hard Landlock
 enforcement, starts with an empty direct-network policy, and carries the chosen
 egress through the existing per-user Unix-socket broker. Prime state, workspace,
 and gateway directories are exposed through pre-provisioned local-driver Docker

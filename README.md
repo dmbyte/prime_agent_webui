@@ -6,11 +6,12 @@ conversations, live progress and steering, file uploads, model/provider controls
 usage and spend summaries, Spark telemetry, administrative user management, and
 release-aware updates.
 
-This is the **`only-qwen38flash` branch**: Qwen 3.8 Flash-Next handles both
-routine orchestration and implementation using different reasoning-effort
-settings on one resident model. Nemotron is disabled, not deleted, on migrated
-systems. This branch includes changes after `v0.5.47`; it is not a new release
-tag and does not change `main`.
+The **`main` branch now uses the Qwen-only configuration**, promoted from
+`only-qwen38flash`. Qwen 3.8 Flash-Next handles both routine orchestration and
+implementation using adaptive reasoning effort on one resident model. Nemotron
+is disabled and retained for rollback on migrated systems. The former branch
+remains available; existing release tags are unchanged. `main` includes changes
+after `v0.5.47`; promoting the branch does not publish a new release.
 
 **Reference deployment, November 5:** FP4 on the pinned GB10/b12x runtime is now
 the default, with 256K context. IQ4_XS/Q8 and Nemotron are stopped and retained.
@@ -183,10 +184,10 @@ providers are used.
 
 ## Quick installation
 
-Clone this branch and run the installer as the account that should own Prime:
+Clone `main` and run the installer as the account that should own Prime:
 
 ```bash
-git clone --branch only-qwen38flash --single-branch https://github.com/dmbyte/prime_agent_webui.git
+git clone --branch main --single-branch https://github.com/dmbyte/prime_agent_webui.git
 cd prime_agent_webui
 ./install.sh --bind-address 192.168.1.50 --server-name prime.example.lan
 ```
@@ -283,7 +284,7 @@ supported on SLES; use cloud or a remote OpenAI-compatible inference endpoint.
 
 ### DGX Spark OpenShell and local models
 
-Use `only-qwen38flash` for this profile; the `v0.5.47` tag still has the earlier
+Use `main` for this profile; the `v0.5.47` tag still has the earlier
 dual-model defaults. No published release tag has been moved. New installations
 do not need Nemotron; existing installations retain its files for rollback.
 
@@ -1111,12 +1112,11 @@ workflow](docs/updates/openshell-0.1.10-review.md) for tested checks, remaining 
 privacy boundaries and qualification requirements. The approved OpenShell pin
 remains **0.1.6**.
 
-**Stay on this branch deliberately.** The Admin WebUI updater follows the
-latest GitHub **release tag**, not `only-qwen38flash`. Using it on this branch
-can select the older release and lose the branch's installed behavior. Use the
-manual branch workflow below until a release explicitly includes these changes.
-The UI version remains the base `0.5.47`; use the branch and Git commit to
-identify this build, not that version alone. No new release is implied.
+**Track `main` for the current configuration.** The Admin WebUI updater follows
+published GitHub **release tags**; it does not fetch new commits from `main`.
+Use the manual Git workflow below for unreleased changes. The UI version remains
+the base `0.5.47`; use the branch and Git commit to identify this build. No release
+tag was changed by promoting the Qwen configuration to `main`.
 
 Administrators can check and install published releases from **Admin → Software updates**. Prime
 Agent updates use the official versioned artifact and verify its published
@@ -1140,7 +1140,7 @@ including agent messaging and observation. The WebUI updater resolves an
 immutable GitHub release tag.
 OpenShell appears in the same section and updates only from NVIDIA's latest
 stable ARM64 release **matching Prime's reviewed installer pin**. A newer upstream
-release is not automatically approved: Settings shows **Requires Prime compatibility
+release is not automatically approved: Admin shows **Requires Prime compatibility
 update** with the reason and disables installation until a matching reviewed Prime
 update is installed. The API independently checks the pin before starting the updater.
 The updater verifies both NVIDIA's published checksum and Prime's pinned package
@@ -1165,13 +1165,20 @@ tasks and non-idle sandbox processes; it never cleans sandboxes automatically.
 Task logs, conversations, and the host task workspace are retained. Deleting
 a sandbox can still discard sandbox-local state, so inspect it first.
 
+If an existing clone was created with `--single-branch only-qwen38flash`, first
+add `main` to its fetch configuration (this does not discard local work):
+
+```bash
+git remote set-branches --add origin main
+```
+
 For a manual upgrade of a clean, branch-tracking checkout (back up configuration
 and data first; preserve any local edits instead of resetting them):
 
 ```bash
-git fetch origin only-qwen38flash
-git switch only-qwen38flash
-git merge --ff-only origin/only-qwen38flash
+git fetch origin main
+git switch main
+git merge --ff-only origin/main
 ./install.sh --skip-packages --skip-prime --skip-password \
   --bind-address 192.168.1.50 --server-name prime.example.lan
 ```

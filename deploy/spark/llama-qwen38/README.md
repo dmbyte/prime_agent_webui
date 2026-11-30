@@ -1,9 +1,10 @@
 # Qwen 3.8 Flash-Next service
 
-Qwen 3.8 Flash-Next is both the default orchestrator and implementation model
-on the `only-qwen38flash` branch. It is served by a pinned llama.cpp build on `127.0.0.1:30001` and
-exposed to Prime through the local model gateway as
-`spark-qwen/qwen3.8-flash-next`.
+This is the retained IQ4_XS/Q8 alternative on `main`. The active reference
+deployment uses the [reviewed FP4 runtime](../vllm-qwen38/README.md). Keep this
+service stopped when FP4 is active: both use `127.0.0.1:30001` and Prime's
+`spark-qwen/qwen3.8-flash-next` selector. The following instructions describe the
+pinned llama.cpp setup for an explicit IQ4 installation or rollback.
 
 ## Model files
 
