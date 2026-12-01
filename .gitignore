@@ -32,3 +32,5 @@ __pycache__/
 !/deploy/spark/prime/skills/prime-nvidia-catalog/**
 /deploy/spark/prime/skills/**/__pycache__/
 /deploy/spark/prime/skills/**/*.py[co]
+
+/evals/l40s/results/

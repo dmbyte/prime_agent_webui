@@ -1,0 +1,12 @@
+# Tested with Python 3.13 on x86_64 SLES 16.1. Isolated environment only.
+cadquery==2.8.0
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+# PyAV 19 removes metadata_errors, which faster-whisper 1.2.1 still passes.
+av==16.1.0
+imageio-ffmpeg==0.8.2
+playwright==1.65.2
+Pillow==13.0.0
+nvidia-cublas-cu12==12.9.3.13
+nvidia-cudnn-cu12==9.28.1.4
+nvidia-cuda-nvrtc-cu12==12.9.86
