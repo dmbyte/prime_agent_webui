@@ -33,4 +33,4 @@ __pycache__/
 /deploy/spark/prime/skills/**/__pycache__/
 /deploy/spark/prime/skills/**/*.py[co]
 
-/evals/l40s/results/
+/evals/l40s/

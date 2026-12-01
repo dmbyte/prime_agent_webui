@@ -143,9 +143,6 @@ export PYTHONPATH="$root/deploy/spark/dashboard:$root/deploy/spark/container${PY
 python3 -m unittest discover -s deploy/spark/dashboard -p 'test*.py'
 python3 -m unittest discover -s deploy/spark/prime -p 'test_*skill*.py'
 python3 -m unittest discover -s evals/spark -p 'test_*.py'
-python3 -m unittest discover -s evals/l40s -p 'test_*.py'
-bash -n evals/l40s/launch_candidate.sh
-python3 -m compileall -q evals/l40s
 
 if command -v node >/dev/null; then
   node --check deploy/spark/dashboard/app-v2.js

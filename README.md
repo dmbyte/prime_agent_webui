@@ -36,9 +36,6 @@ switch models, reduce context, or change provider/privacy settings.
 The broker-aware acceptance test also checks completed coding work, approved
 console actions with lost-reply recovery, retained screenshots and image reading.
 A faster failed task is not a promotion pass; existing v1 failures remain recorded.
-The separate [L40S commissioning harness](evals/l40s/README.md) tests an optional
-x86 GPU worker, including model contracts, browser/CAD tools and local media
-processing. It does not install a production worker route or change Spark inference.
 
 The [workflow adapters](docs/workflow-adapters.md) add retained coding build/test
 results, artifact hashes, LAN previews, and read-only BMC boot/media evidence with
