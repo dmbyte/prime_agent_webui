@@ -1,4 +1,4 @@
-"""Single-slot TensorFold service. Preserve the independently staged vLLM rollback."""
+"""TensorFold service. Preserve the independently staged vLLM rollback."""
 import argparse
 import hashlib
 import json
@@ -16,6 +16,7 @@ from stage import MODEL, REVISION, verify
 
 NAME = 'tensorfold-qwen4'
 ALIAS = 'qwen4-fp8'
+SLOTS = 2
 VIEW = HERE / 'view'
 DRAFT = HERE / 'dflash2'
 CACHE = HERE / 'cache'
@@ -84,7 +85,7 @@ def command(digest):
         opts.extend(['-v', f'{shard}:/model/{shard.name}:ro'])
     return opts + ['--entrypoint', 'tensorfold-native', digest, 'serve', '/model',
                    '--name', ALIAS, '--host', '0.0.0.0', '--port', '8000', '--context', '262144',
-                   '--kv-cache', 'fp8', '--parallel', '1', '--max-tokens', '8192',
+                   '--kv-cache', 'fp8', '--parallel', str(SLOTS), '--max-tokens', '8192',
                    '--temperature', '0.6', '--top-p', '0.95', '--top-k', '20',
                    '--backend', 'cuda', '--prompt-cache-gib', '16', '--thinking',
                    '--vision', '--vision-max-images', '50', '--drafter', '/dflash2']
@@ -99,7 +100,13 @@ def ready():
         try:
             with opener.open('http://127.0.0.1:30001/v1/models', timeout=3) as r:
                 rows = json.load(r)['data']
+            with opener.open('http://127.0.0.1:30001/metrics', timeout=3) as r:
+                lanes = [line.split() for line in r.read().decode().splitlines()
+                         if line.startswith('tensorfold:lanes ')]
+            if lanes and lanes != [['tensorfold:lanes', str(SLOTS)]]:
+                raise RuntimeError(f'TensorFold did not provide {SLOTS} execution slots')
             if (any(row['id'] == ALIAS and row['max_model_len'] == 262144 for row in rows)
+                    and lanes
                     and docker('inspect', '--format', '{{.State.Running}} {{.Image}}', NAME) == 'true ' + image()):
                 print('TensorFold Qwen4 ready on loopback')
                 return

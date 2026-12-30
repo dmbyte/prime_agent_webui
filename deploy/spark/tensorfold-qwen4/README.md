@@ -11,7 +11,7 @@ The [launcher](start.py), [environment](runtime.env) and
 | Engine | TensorFold native 1.3.8, MiaAI-Lab source revision `9d5ad0d9143afea23876a37e557eddc2b4670fc4` |
 | Checkpoint | Qwen4 35B A3B FP8 revision `96ea0a8503cae69ab63ba4710bce595e50d2998e`, repacked at load |
 | Drafter | RadixArk DFlash2 revision `162f0a55c9d0649a91eaf7d4514df15f6c5c95c8`, tap 6, observed block 8 |
-| Context | 262,144 tokens including output, FP8 KV, 8,192 maximum output, one execution slot |
+| Context | 262,144 tokens including output, FP8 KV, 8,192 maximum output, two execution slots |
 | Prompt reuse | 16 GiB shared capacity, process-local per-owner cache salt on Prime chat requests |
 | Generation defaults | Thinking on, temperature 0.6, top-p 0.95, top-k 20, vision enabled up to 50 images |
 | Memory | 98 GiB container limit including swap, 8 GiB shared memory, 24 GiB engine reserve, startup check for 15% available host RAM |
@@ -68,6 +68,7 @@ systemctl --user restart prime-dashboard-api
 python3 ~/tensorfold-qwen4/start.py --ready
 curl -fsS http://127.0.0.1:30001/v1/models
 curl -fsS http://127.0.0.1:30001/metrics | grep '^tensorfold:num_requests'
+curl -fsS http://127.0.0.1:30001/metrics | grep '^tensorfold:lanes 2$'
 PYTHONPATH="$HOME/prime-dgx-dashboard" python3 evals/spark/qwen4_tool_probe.py
 ```
 
@@ -85,6 +86,24 @@ host can still call it directly.
 A change in cache salt invalidates reuse after a gateway restart. Background
 prompt preparation can briefly keep the engine busy after replies. Wait for
 both gauges to return to zero before another maintenance operation.
+
+## Adjust concurrency
+
+`SLOTS = 2` in the launcher sets `--parallel 2`. Startup checks the live
+`tensorfold:lanes` gauge along with the model, context and image. Both slots
+share GPU time and memory. The 262,144-token limit does not guarantee enough
+capacity for two full-length requests at once. The slots are available to
+any eligible request, with no reservation for a specific user.
+
+On an already running TensorFold installation, use the same maintenance
+guard as above. Save the previous launcher, install the new launcher, run
+`python3 ~/tensorfold-qwen4/start.py --check`, then run
+`systemctl --user restart tensorfold-qwen4`. Verify the lane count and test
+the gateway before releasing the guard. To return to one slot, restore the
+previous launcher or set `SLOTS = 1`, restart under the guard and confirm
+`tensorfold:lanes 1`. The image, weights and gateway do not need to change.
+See the [slot comparison](../../../evals/spark/README.md#tensorfold-slot-comparison)
+for the timing and temperature probes.
 
 ## Roll back
 

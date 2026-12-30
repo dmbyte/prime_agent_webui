@@ -13,7 +13,7 @@ is disabled and retained for rollback on migrated systems. Use a checkout that
 includes `deploy/spark/vllm-qwen4/`. Earlier release tags use older models.
 
 **December 30 Spark configuration** runs Qwen4 35B A3B FP8
-(`96ea0a850`) under TensorFold with DFlash2, 262,144 tokens, FP8 KV
+(`96ea0a850`) under TensorFold with DFlash2, two execution slots, 262,144 tokens, FP8 KV
 and 16 GiB of prompt caching partitioned by Prime user. Follow the
 [TensorFold installation and recovery guide](deploy/spark/tensorfold-qwen4/README.md).
 The previous vLLM service is retained for rollback.
@@ -79,11 +79,11 @@ Validate the result before using it in another process.
 | Area | Previous dual-model configuration | This Qwen-only configuration |
 |---|---|---|
 | Resident local inference engines | Nemotron and Qwen | Qwen only; Nemotron artifacts retained for rollback |
-| Qwen context budget | 98,304 tokens in one slot | 262,144 tokens in one slot: about 2.67× the budget |
+| Qwen context budget | 98,304 tokens in one slot | 262,144 tokens including output |
 | Qwen K/V cache | Q4 | FP8 KV and indexer cache with Qwen4 FP8 weights |
 | Routine vs complex work | Model selection and inter-model handoff | Agent-selected low/medium/extra-high local effort; approved cloud delegation |
 | Nontrivial code | Must route away from Nemotron to Qwen | Qwen is the local default; approved external models may also implement code |
-| Local concurrency | Separate engines can execute different work concurrently | One model slot; requests share/queue for that slot |
+| Local concurrency | Separate engines can execute different work concurrently | Two slots share one Qwen engine and GPU |
 
 The practical advantages are:
 
@@ -94,9 +94,9 @@ The practical advantages are:
   budget helps longer coding, browser and console workflows. The total includes
   prompt **and** output; Prime still reserves 8,192 output tokens and compacts
   long histories. It is not unlimited task memory.
-- **One 256K slot.** The TensorFold service uses FP8 KV, a separate prompt
-  cache and DFlash2. Requests share the engine and queue at
-  the single-sequence limit. Previous Qwen services remain disabled.
+- **Two execution slots.** TensorFold uses FP8 KV, a separate prompt
+  cache and DFlash2. Both slots share available memory. Long requests
+  can still queue. Previous Qwen services remain disabled.
 - **Fewer inter-model handoffs and running inference services.** Routine and
   coding tasks use the same local provider and model behavior. Explicit cloud
   routes and bounded high-effort child tasks remain available, but a second local
@@ -141,10 +141,9 @@ including prompt processing. A later prompt-switch check reached a minimum of
 These are recorded single-slot results, **not a controlled speed or accuracy
 comparison against the dual-model setup**. Larger context costs latency;
 disabling Nemotron does not itself make every Qwen token faster. One engine
-also removes the independent second inference slot and makes Qwen a single
-local-model dependency. Keep the dual-model configuration as a deliberate
-rollback option if independent local concurrency matters more than Qwen's larger
-context. Do not re-enable both at the enlarged settings without revalidating RAM.
+serves both slots, so Qwen remains a single local-model dependency.
+Keep the dual-model configuration as a rollback option. Revalidate RAM
+before re-enabling both engines at the enlarged settings.
 
 ## What this branch includes
 
@@ -431,7 +430,7 @@ full configuration. The main serving arguments are
 
 ```text
 serve /model --name qwen4-fp8 --host 0.0.0.0 --port 8000
---context 262144 --kv-cache fp8 --parallel 1 --max-tokens 8192
+--context 262144 --kv-cache fp8 --parallel 2 --max-tokens 8192
 --temperature 0.6 --top-p 0.95 --top-k 20 --backend cuda
 --prompt-cache-gib 16 --thinking --vision --vision-max-images 50 --drafter /dflash2
 ```

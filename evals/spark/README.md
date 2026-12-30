@@ -12,6 +12,34 @@ control** and refuses a different baseline; do not run candidate trials against
 the new production state without an explicit reviewed baseline change. The
 maintenance idle checker recognizes both engines; it does not switch either.
 
+## TensorFold slot comparison
+
+Run on an idle Spark with the installed Prime gateway and a healthy
+TensorFold service. The guard temporarily blocks new tasks. Use a separate
+output file for each run. Switching slot counts requires a guarded service
+restart and a saved copy of the previous launcher.
+
+```bash
+cd evals/spark
+python3 maintenance_guard.py -- python3 tensorfold_slots.py /tmp/slot-copy.jsonl
+python3 maintenance_guard.py -- python3 tensorfold_slots.py /tmp/slot-writing.jsonl --generation
+```
+
+The probe starts two temporary local gateway sockets with synthetic owners.
+It checks cache reuse and owner separation, then streams eight serial requests,
+four simultaneous pairs and four pairs with a short request arriving half a
+second after a longer one. The default exact-copy test checks response content.
+The writing test caps each article at 384 generated tokens. Its success count
+measures reaching that length and correct short answers, without grading prose.
+Use writing for speed comparisons since speculative copying can be much faster.
+
+Each run records first visible text, completion time, output tokens, observed
+engine activity, available host RAM and approximately one-second samples of
+GPU temperature, thermal slowdown flags, power and the hottest system zone.
+An engine gauge may include background work. Check overlapping stream times
+to confirm simultaneous delivery. The system zones on the tested Spark
+are unlabeled. A short run cannot establish sustained thermal behavior.
+
 ## Qwen4 production acceptance
 
 The [Qwen4 service](../../deploy/spark/vllm-qwen4/README.md) has a separate
