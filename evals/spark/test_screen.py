@@ -57,8 +57,12 @@ class ScreeningTests(unittest.TestCase):
     def test_launcher_keeps_owned_cache_and_isolation(self):
         source = '\n'.join(['docker rm -f "$NAME" >/dev/null 2>&1 || true',
             'docker run -d --name "$NAME"', '--gpus all --ipc host --network host --shm-size=16g',
-            '-e HF_HUB_DISABLE_TELEMETRY=1'])
+            '-e HF_HUB_DISABLE_TELEMETRY=1', '-e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=1'])
         result = transform(source)
+        self.assertIn('-e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=0', result)
+        self.assertNotIn('VLLM_N91_KFOLD=1', result)
+        with self.assertRaises(ValueError):
+            transform(source.replace('VLLM_N91_KFOLD=1', 'VLLM_N91_KFOLD=2'))
         self.assertIn('--user "$(id -u):$(id -g)"', result)
         self.assertIn('-e HOME=/cache/home', result)
         self.assertIn('--cap-drop=ALL', result)

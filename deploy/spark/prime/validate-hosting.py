@@ -100,7 +100,7 @@ ThreadingHTTPServer((os.environ['HOST'],int(os.environ['PORT'])),Handler).serve_
     assert call(sock, dict(action='list', token=foreign))['services'] == []
     # Verify the real task mount, Landlock policy, installed skill and socket
     # permit discovery by another process in the same project.
-    spec = openshell_runner.task_spec(other_task, owner, policy, 'spark-qwen','qwen3.8-flash-next','low',
+    spec = openshell_runner.task_spec(other_task, owner, policy, 'spark-qwen','qwen4-fp8','low',
              storage_root=ROOT/'users', image_manifest=ROOT/'openshell-image-digests.json',
              policy_root=ROOT/'openshell-policies', workspace_root=workspace_root)
     try:

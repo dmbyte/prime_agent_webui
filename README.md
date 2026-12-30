@@ -6,16 +6,17 @@ conversations, live progress and steering, file uploads, model/provider controls
 usage and spend summaries, Spark telemetry, administrative user management, and
 release-aware updates.
 
-The **`main` branch now uses the Qwen-only configuration**, promoted from
-`only-qwen38flash`. Qwen 3.8 Flash-Next handles both routine orchestration and
+The **Qwen-only configuration** originated on `only-qwen38flash`.
+This recipe uses Qwen4 35B A3B FP8 for both routine orchestration and
 implementation using adaptive reasoning effort on one resident model. Nemotron
-is disabled and retained for rollback on migrated systems. The former branch
-remains available; existing release tags are unchanged. `main` includes changes
-after `v0.5.47`; promoting the branch does not publish a new release.
+is disabled and retained for rollback on migrated systems. Use a checkout that
+includes `deploy/spark/vllm-qwen4/`. Earlier release tags use older models.
 
-**Reference deployment, November 5:** FP4 on the pinned GB10/b12x runtime is now
-the default, with 256K context. IQ4_XS/Q8 and Nemotron are stopped and retained.
-See the [exact FP4 installation/rollback profile](deploy/spark/vllm-qwen38/README.md).
+**December 30 Spark configuration** runs Qwen4 35B A3B FP8
+(`96ea0a850`) under TensorFold with DFlash2, 262,144 tokens, FP8 KV
+and 16 GiB of prompt caching partitioned by Prime user. Follow the
+[TensorFold installation and recovery guide](deploy/spark/tensorfold-qwen4/README.md).
+The previous vLLM service is retained for rollback.
 
 ![Prime Agent WebUI sample](docs/prime-webui-sample.jpg)
 
@@ -30,7 +31,7 @@ system history, private operating notes, CAD projects, and locally refined agent
 skills belong outside the repository and are excluded from version control.
 
 The optional [Spark model evaluation harness](evals/spark/README.md) compares
-synthetic workload contracts before changing inference engines. Its pinned FP4
+synthetic workload contracts before changing inference engines. The Qwen4
 profile is installed separately: installing the WebUI does not download it,
 switch models, reduce context, or change provider/privacy settings.
 The broker-aware acceptance test also checks completed coding work, approved
@@ -67,14 +68,19 @@ and implementation/visual work onto Qwen. Both engines competed for the Spark's
 shared memory. This branch uses the **same Qwen weights** for both roles:
 WebUI **Auto · agent chooses** starts low, then lets Prime choose the effort and
 approved model for bounded subtasks. Coding no longer automatically means
-extra-high: medium is available. Qwen's native high aliases `xhigh`; this is not
-a second model instance. See [adaptive routing and cloud approval](docs/model-routing.md).
+extra-high. Medium selects native high, while High selects extra-high. See [adaptive routing and cloud approval](docs/model-routing.md).
+
+For [structured results](docs/model-routing.md#structured-results-in-openshell-chats),
+start a message with `@json field1,field2` and put the task on the next line.
+Use `@echo-json field1,field2` for a simple non-sensitive IPython result you
+want returned unchanged. Auto can skip extra reasoning on that final reply.
+Validate the result before using it in another process.
 
 | Area | Previous dual-model configuration | This Qwen-only configuration |
 |---|---|---|
 | Resident local inference engines | Nemotron and Qwen | Qwen only; Nemotron artifacts retained for rollback |
 | Qwen context budget | 98,304 tokens in one slot | 262,144 tokens in one slot: about 2.67× the budget |
-| Qwen K/V cache | Q4 | FP8 target / BF16 draft with FP4 weights; IQ4_XS/Q8 retained for rollback |
+| Qwen K/V cache | Q4 | FP8 KV and indexer cache with Qwen4 FP8 weights |
 | Routine vs complex work | Model selection and inter-model handoff | Agent-selected low/medium/extra-high local effort; approved cloud delegation |
 | Nontrivial code | Must route away from Nemotron to Qwen | Qwen is the local default; approved external models may also implement code |
 | Local concurrency | Separate engines can execute different work concurrently | One model slot; requests share/queue for that slot |
@@ -88,10 +94,9 @@ The practical advantages are:
   budget helps longer coding, browser and console workflows. The total includes
   prompt **and** output; Prime still reserves 8,192 output tokens and compacts
   long histories. It is not unlimited task memory.
-- **A tested serving profile.** FP4 weights, FP8 target KV and BF16 draft KV are
-  distinct choices. They are not the same as IQ4_XS weights with Q8 KV; the latter
-  remains available for rollback. Lower weight precision alone is not evidence
-  of better speed or accuracy.
+- **One 256K slot.** The TensorFold service uses FP8 KV, a separate prompt
+  cache and DFlash2. Requests share the engine and queue at
+  the single-sequence limit. Previous Qwen services remain disabled.
 - **Fewer inter-model handoffs and running inference services.** Routine and
   coding tasks use the same local provider and model behavior. Explicit cloud
   routes and bounded high-effort child tasks remain available, but a second local
@@ -101,9 +106,23 @@ The practical advantages are:
   for bounded work when justified by difficulty and verification needs.
   Effort is not a hard time/token cap or a guarantee of correctness.
 
-### What the tests establish—and what they do not
+### Scope of the tests
 
-The November 5 broker-aware FP4 trials completed in **145.64 and 101.46 seconds**,
+Qwen4 passed two four-turn Prime/OpenShell checks. It recovered from one
+incorrect test assertion on the second run. The isolated browser test passed
+15 of 16 synthetic screens, including six stop cases. A retry target missed
+because of a coordinate-scale error. Prefer named browser elements when
+available. Verify state before attempting any action.
+
+In the separate 200-request synthetic test, the first prompt version passed
+149 strict checks, including all 40 tasks with explicit field lists or typed
+echoes. Many plain-language requests returned Markdown around the correct
+object. The [acceptance harness](evals/spark/README.md) reports formatting
+and value checks separately. The single-run median was 1.28 seconds and
+minimum available host memory was 35.64 GiB. These are short synthetic
+requests with a 512-token limit. The numbers do not predict long task speed.
+
+Historical comparison for the rollback services only. The November 5 broker-aware FP4 trials completed in **145.64 and 101.46 seconds**,
 passing coding, one approved console action with lost-reply reconciliation,
 retained captures, truthful final reports and both direct-image checks. Their
 task memory minima were **23.92 and 23.63 GiB available**. The matched corrected
@@ -129,8 +148,8 @@ context. Do not re-enable both at the enlarged settings without revalidating RAM
 
 ## What this branch includes
 
-- Qwen local defaults, agent-selected subtask effort and 256K context; the FP4
-  runtime uses FP8 target/BF16 draft KV, with the former IQ4/Q8 runtime retained.
+- Qwen local defaults, agent-selected subtask effort and 256K context; the Qwen4
+  runtime uses FP8 weights and KV. The previous FP4 service is retained.
 - Account-bound, expiring no-training approval for external Codex inference;
   configured credentials alone do not permit private task routing.
 - A read-only console viewer for browser/KVM/SOL observations, and renewable
@@ -289,73 +308,25 @@ dual-model defaults. No published release tag has been moved. New installations
 do not need Nemotron; existing installations retain its files for rollback.
 
 The current Spark recipe runs Prime tasks inside NVIDIA OpenShell with
-Qwen 3.8 Flash-Next as the default local model on a loopback-only endpoint.
+Qwen4 35B A3B FP8 as the default local model on a loopback-only endpoint.
 Nemotron 3.5 Lightning is retained but disabled to free memory for Qwen's
 256K context and KV allocation. Install the base WebUI first, then apply the model and
 OpenShell pieces. On Ubuntu 24.04 DGX Spark systems, the extra host
 prerequisites are Docker 28 or newer, `jq`, `acl`, and `rsync`.
 
-For the FP4 reference profile, follow the [pinned runtime installation and
-rollback guide](deploy/spark/vllm-qwen38/README.md). It documents the weight/image
-revision, all changed switches, explicit staging, read-only preflight, idle-time
-activation, startup health and rollback. It uses port 30001 and the same Prime
-catalog below. Never start FP4 alongside IQ4 or Nemotron.
+For the Qwen4 profile, follow the [pinned runtime installation and
+rollback guide](deploy/spark/tensorfold-qwen4/README.md). It covers staging, preflight,
+idle-time activation and startup health. Keep both older Qwen engines and
+Nemotron disabled. Restore a matching catalog and runner if rolling back.
 
-<details>
-<summary>Retained IQ4_XS installation and older dual-model migration</summary>
-
-This is an alternative/rollback recipe, not a second engine to start alongside FP4.
-Before building IQ4 Qwen, stage all three IQ4_XS GGUF shards, the vision projector
-and the shared-Q8 MTP head on NVMe. The build script also requires a clean,
-pre-existing reviewed llama.cpp checkout at its pinned revision; it does not
-clone that checkout or download weights. These external artifacts are not
-distributed by this repository. See the [Qwen build prerequisites](deploy/spark/llama-qwen38/README.md#build-and-install)
-before running the commands. Ordinary disk swap is not a substitute for the
-model-specific NVMe PLE loading path.
-
-Fresh installations: install Qwen 3.8 Flash-Next on port 30001. Existing
-dual-model installations must use the migration below instead of starting
-the enlarged Qwen configuration with Nemotron still running:
-
-```bash
-deploy/spark/llama-qwen38/build-image.sh
-install -d ~/llama-qwen38
-cp deploy/spark/llama-qwen38/llama.env.template ~/llama-qwen38/llama.env
-# Set MODEL_DIR in llama.env to your staged model directory before continuing.
-cp deploy/spark/llama-qwen38/start.sh ~/llama-qwen38/start.sh
-install -m 0644 deploy/spark/systemd/llama-qwen38.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now llama-qwen38.service
-curl -fsS http://127.0.0.1:30001/v1/models
-```
-
-Edit `~/llama-qwen38/llama.env` if the Qwen GGUF, multimodal projector, or MTP
-draft files live outside the default model directory. Qwen 3.8 is the supported
-Qwen runtime for this branch.
-
-For an existing dual-model installation, stop and disable Nemotron **without
-deleting it**, and disable Docker's independent restart policy before restarting
-Qwen with the updated environment. Back up `~/llama-qwen38/llama.env` and `start.sh` first;
-preserve custom model paths when changing `CONTEXT_SIZE=262144`, both cache types
-to `q8_0`, and `REASONING_EFFORT=low`. Install the updated `start.sh` as well.
-
-```bash
-systemctl --user disable --now vllm-nemotron35.service
-docker update --restart=no vllm-nemotron35
-systemctl --user restart llama-qwen38.service
-python3 deploy/spark/prime/configure-qwen-only.py
-```
-
-The migration backs up existing model/settings files and preserves unrelated
-providers and existing manual chat effort choices. Do not overwrite an existing
-installation's settings with the fresh-install copies below. Refresh OpenShell's
-protected runner and dashboard using the installer/update workflow. No model
-weights, stopped containers, or conversations are deleted. To roll back, first
-restore the saved Qwen environment/start script and restart Qwen; then restore
-Prime settings, enable Nemotron and its Docker restart policy. Do not simply
-start both engines at the enlarged context without checking the 15% RAM reserve.
-
-</details>
+For an existing installation, first copy the catalog and settings to a
+private backup. With the new runtime verified and tasks still held, run
+`python3 deploy/spark/prime/configure-qwen-only.py`. This removes previous
+local models from the enabled list, preserves unrelated providers, sets the
+global default to Auto and leaves chat/project effort choices intact.
+For rollback use the earlier [FP4](deploy/spark/vllm-qwen38/README.md) or
+[IQ4](deploy/spark/llama-qwen38/README.md) recipe together with the saved
+version of the Prime configuration and services.
 
 For a **fresh installation only**, install the local model catalog/defaults:
 
@@ -383,7 +354,8 @@ gateway. It installs the reviewed BMC and hosting skills; the following skill in
 pins the official NVIDIA catalog at commit
 `fd9f1466ff8a39178e488981e8b5118709392949`. See the component guides for details:
 [Nemotron](deploy/spark/vllm-nemotron35/README.md),
-[Qwen FP4](deploy/spark/vllm-qwen38/README.md),
+[Qwen4 FP8](deploy/spark/tensorfold-qwen4/README.md),
+[retained Qwen FP4](deploy/spark/vllm-qwen38/README.md),
 [retained Qwen IQ4](deploy/spark/llama-qwen38/README.md), and
 [OpenShell](deploy/spark/openshell/README.md).
 
@@ -450,32 +422,47 @@ The vLLM command line includes:
 
 </details>
 
-#### Qwen 3.8 Flash-Next FP4 service
+#### Qwen4 35B A3B FP8 on TensorFold
 
-The reviewed FP4 runtime is `vllm-qwen38.service`, with container `vllm-qwen38`.
-The [complete configuration and installation guide](deploy/spark/vllm-qwen38/README.md)
-pins the exact image/weight revision and upstream defaults. Changed parameters:
+The user service `tensorfold-qwen4` binds `127.0.0.1:30001` and retains the
+Prime alias `spark-qwen/qwen4-fp8`. The [launcher](deploy/spark/tensorfold-qwen4/start.py)
+and [runtime environment](deploy/spark/tensorfold-qwen4/runtime.env) define the
+full configuration. The main serving arguments are
 
 ```text
-PORT=30001                       # host bind: 127.0.0.1 only
-MAX_MODEL_LEN=262144
-MAX_NUM_SEQS=1
-GPU_MEMORY_UTILIZATION=0.76
-MAX_NUM_BATCHED_TOKENS=8192
-MTP_TOKENS=4
-QP_MOE=0
---memory=98g --memory-swap=98g
---ipc private --network bridge
---cap-drop=ALL --security-opt=no-new-privileges
+serve /model --name qwen4-fp8 --host 0.0.0.0 --port 8000
+--context 262144 --kv-cache fp8 --parallel 1 --max-tokens 8192
+--temperature 0.6 --top-p 0.95 --top-k 20 --backend cuda
+--prompt-cache-gib 16 --thinking --vision --vision-max-images 50 --drafter /dflash2
 ```
 
-Target KV is FP8; draft KV is BF16. PLE stays on NVMe using the pinned recipe's
-io_uring, async/overlap and keepalive settings. Low/medium/high effort selection
-and protected cloud routing remain unchanged. Admin restart requests are queued;
-an accepted request does not mean the multi-minute startup is already healthy.
+#### Previous Qwen4 service for rollback only
+
+The `vllm-qwen4` user service exposes `spark-qwen/qwen4-fp8` on loopback.
+The [launcher](deploy/spark/vllm-qwen4/start.py) pins the arm64 image and
+mounts the [verified revision](deploy/spark/vllm-qwen4/stage.py) as read-only.
+Additional environment settings include `VLLM_USE_RUST_FRONTEND=1`,
+`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `VLLM_NO_USAGE_STATS=1`,
+`HOME=/cache` and `MAX_JOBS=2`. The service uses these options.
+
+```text
+--pull=never --restart unless-stopped --gpus all
+--memory=98g --memory-swap=98g --shm-size=8g
+--cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1:30001:8000
+/model --served-model-name qwen4-fp8 --trust-remote-code
+--enable-prefix-caching --max-model-len 262144 --disable-flashinfer-autotune
+--kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8
+--enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
+--speculative-config '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
+--gpu-memory-utilization 0.66 --max-num-seqs 1 --max-num-batched-tokens 8192
+--kv-cache-memory-bytes 5905580032
+```
+
+An accepted Admin restart request only means it was queued. Wait for the
+model ID and context limit to appear on the local models endpoint.
 
 <details>
-<summary>Retained IQ4_XS/Q8 service — rollback reference, not active with FP4</summary>
+<summary>Retained IQ4_XS/Q8 service — rollback reference, keep stopped with Qwen4</summary>
 
 #### Qwen IQ4_XS service
 
@@ -983,7 +970,7 @@ evidence. It uses the production routing decision and does not contact a real BM
 Qwen is the local default in **all six profiles**; approved external models may
 also implement code. Nemotron remains disabled and cannot implement nontrivial
 code. Auto starts low and the agent chooses bounded child effort, such as
-`rlm.spawn(..., model="spark-qwen/qwen3.8-flash-next", thinking="medium")`.
+`rlm.spawn(..., model="spark-qwen/qwen4-fp8", thinking="medium")`.
 Manual effort settings persist; choose Auto to adopt agent selection. Delegation
 is prompt-guided, not a Python execution lock or a self-modifying parent effort.
 The protected gateway lists exact approved external IDs at `/routing-models`
@@ -1132,7 +1119,7 @@ checksum. A WebUI update rebuilds/verifies the six profiles using its reviewed
 pin, not the host's newest version. Upgrading those tasks to a new Prime runtime
 requires separate API/skill compatibility testing. The managed task-workspace `AGENTS.md` explicitly
 uses Prime 0.9.5's `rlm.spawn` API with the exact
-`spark-qwen/qwen3.8-flash-next` selector and runs `agent_message.send` only
+`spark-qwen/qwen4-fp8` selector and runs `agent_message.send` only
 inside `ipython`. An older managed policy is backed up before replacement;
 unrelated custom policies are left untouched. The immutable kernel installs and
 import-verifies every Python-backed skill bundled with the pinned Prime release,

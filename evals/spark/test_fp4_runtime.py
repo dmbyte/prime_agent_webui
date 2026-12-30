@@ -40,7 +40,9 @@ class FP4RuntimeTests(unittest.TestCase):
         from maintenance_guard import idle_metrics
         idle_metrics('llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n')
         idle_metrics('vllm:num_requests_running{model_name="qwen"} 0\nvllm:num_requests_waiting{model_name="qwen"} 0\n')
-        for value in ('', 'vllm:num_requests_running 0\n',
+        idle_metrics('tensorfold:num_requests_running 0\ntensorfold:num_requests_waiting 0\n')
+        for value in ('tensorfold:num_requests_running 0\ntensorfold:num_requests_waiting 1\n',
+                'tensorfold:num_requests_running 0\n', '', 'vllm:num_requests_running 0\n',
                 'vllm:num_requests_running 1\nvllm:num_requests_waiting 0\n',
                 'llamacpp:requests_processing NaN\nllamacpp:requests_deferred 0\n'):
             with self.assertRaises(RuntimeError): idle_metrics(value)
@@ -52,13 +54,20 @@ class FP4RuntimeTests(unittest.TestCase):
         source = b'synthetic pinned recipe'
         import hashlib
         with patch.object(runtime,'SERVE_SHA256',hashlib.sha256(source).hexdigest()), \
-                patch.object(runtime,'transform',return_value='--cap-drop=ALL --label prime.model-eval=fp4-20261103 --network bridge'):
+                patch.object(runtime,'transform',return_value='--cap-drop=ALL --label prime.model-eval=fp4-20261103 --network bridge -e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=0'):
             result = runtime.launcher(source,'a'*64)
         self.assertIn('--cap-drop=ALL',result)
         self.assertIn('--network bridge',result)
         self.assertIn('--restart unless-stopped',result)
+        self.assertIn('--pull=never',result)
+        self.assertIn('prime.model-revision='+runtime.REVISION,result)
         self.assertIn('prime.inference=qwen-fp4',result)
         self.assertNotIn('prime.model-eval',result)
+
+    def test_staging_and_production_pins_match(self):
+        manifest = json.loads(Path(__file__).with_name('candidate.json').read_text())
+        self.assertEqual(manifest['revision'], runtime.REVISION)
+        self.assertEqual(manifest['image'], runtime.EXPECTED_IMAGE)
 
     def test_incomplete_staging_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

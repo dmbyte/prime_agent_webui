@@ -55,7 +55,7 @@ def run(prompt, profile, marker, expected, require_tool=False):
             if kind=='response' and event.get('id')=='smoke-state':
                 actual_state=event.get('data') or {}
                 assert actual_state.get('thinkingLevel')==effort, 'Prime did not select the expected effort'
-                assert (actual_state.get('model') or {}).get('id')=='qwen3.8-flash-next', 'Prime selected the wrong model'
+                assert (actual_state.get('model') or {}).get('id')=='qwen4-fp8', 'Prime selected the wrong model'
                 assert (actual_state.get('model') or {}).get('contextWindow')==262144, 'Isolated context metadata is stale'
             elif kind=='tool_execution_end':
                 tools+=1; result=event.get('result') or {}; details=result.get('details') or {}

@@ -39,7 +39,7 @@ ALLOWED_ORIGINS = {
 } or DEFAULT_ALLOWED_ORIGINS
 MODELS = {
     "spark-nemotron": {"nemotron-3.5-lightning"},
-    "spark-qwen": {"qwen3.8-flash-next"},
+    "spark-qwen": {"qwen4-fp8"},
     "openai": {"gpt-5.4"},
 }
 THINKING = {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -100,7 +100,7 @@ def settings_view():
     enabled_models = [str(value) for value in data.get("enabledModels", []) if isinstance(value, str)]
     return {
         "provider": data.get("defaultProvider", "spark-qwen"),
-        "model": data.get("defaultModel", "qwen3.8-flash-next"),
+        "model": data.get("defaultModel", "qwen4-fp8"),
         "thinking": data.get("webuiThinkingMode", data.get("defaultThinkingLevel", "auto")),
         "reserveTokens": compaction.get("reserveTokens", 8192),
         "keepRecentTokens": compaction.get("keepRecentTokens", 12000),

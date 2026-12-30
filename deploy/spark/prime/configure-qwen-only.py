@@ -26,11 +26,12 @@ def main():
         if name == 'models.json':
             data.setdefault('providers', {})['spark-qwen'] = recipe['providers']['spark-qwen']
         else:
-            data.update(defaultProvider='spark-qwen', defaultModel='qwen3.8-flash-next',
+            data.update(defaultProvider='spark-qwen', defaultModel='qwen4-fp8',
                         defaultThinkingLevel='low', webuiThinkingMode='auto')
             enabled = set(data.get('enabledModels', []))
             enabled.discard('spark-nemotron/nemotron-3.5-lightning')
-            enabled.add('spark-qwen/qwen3.8-flash-next')
+            enabled.discard('spark-qwen/qwen3.8-flash-next')
+            enabled.add('spark-qwen/qwen4-fp8')
             data['enabledModels'] = sorted(enabled)
         with tempfile.NamedTemporaryFile(mode='w', dir=root, prefix='.qwen-only-', delete=False) as stream:
             json.dump(data, stream, indent=2)

@@ -1,10 +1,10 @@
 {
   "defaultProvider": "spark-qwen",
-  "defaultModel": "qwen3.8-flash-next",
+  "defaultModel": "qwen4-fp8",
   "defaultThinkingLevel": "low",
   "webuiThinkingMode": "auto",
   "enabledModels": [
-    "spark-qwen/qwen3.8-flash-next",
+    "spark-qwen/qwen4-fp8",
     "openai/gpt-5.4"
   ],
   "compaction": {

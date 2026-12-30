@@ -22,6 +22,7 @@ def idle_metrics(metrics):
     families = {
         'llama': {'llamacpp:requests_processing', 'llamacpp:requests_deferred'},
         'vllm': {'vllm:num_requests_running', 'vllm:num_requests_waiting'},
+        'tensorfold': {'tensorfold:num_requests_running', 'tensorfold:num_requests_waiting'},
     }
     found = set()
     for line in metrics.splitlines():

@@ -2,7 +2,7 @@
 
 ## Default behavior
 
-Qwen 3.8 Flash-Next (`spark-qwen/qwen3.8-flash-next`) remains the local default.
+Qwen4 35B A3B FP8 (`spark-qwen/qwen4-fp8`) remains the local default.
 Nemotron is disabled but retained for rollback; it must not implement nontrivial
 code. Approved external models may implement code as well as plan or review it.
 Profiles govern tool permissions, not a mandatory reasoning level.
@@ -16,24 +16,26 @@ a selected effort/model:
 await rlm.spawn(
     "Implement the bounded change, run its tests, and return evidence.",
     name="implementation-1",
-    model="spark-qwen/qwen3.8-flash-next",
+    model="spark-qwen/qwen4-fp8",
     thinking="medium",
 )
 ```
 
-This is a real Python API inside IPython, not a model tool name. Medium is a
-reasonable starting point for ordinary implementation/analysis; high is reserved
-for harder uncertainty, repeated failed checks, or consequential review. These
-are agent guidelines, not a deterministic classifier or a guarantee that the
-agent always chooses optimally. The parent stays at its initial effort; different
-effort is applied to the delegated child. Never spawn recursive routing chains
-merely to decide how to route.
+Call this Python API inside IPython. Routine coding can stay at Low. Use
+Medium for unresolved uncertainty and High for repeated failed checks or
+consequential review. A child uses its selected effort while the parent keeps
+its original setting. Avoid recursive routing.
 
-The running Qwen chat template supports **low, medium and xhigh** and itself
-aliases high to xhigh. Therefore the existing wire map remains:
-off -> none; minimal/low -> low; medium -> medium; high/xhigh/max -> xhigh.
-There is no independent native high tier. Do not pretend that changing the
-label introduces one. The server fallback remains low.
+| Prime setting | Qwen4 request |
+|---|---|
+| Auto, Minimal or Low | low initially |
+| Medium | high |
+| High, extra-high or max | xhigh |
+| Off | The SDK sends none and the task gateway disables thinking |
+
+The local task gateway maps the old Qwen 3.8 selector to Qwen4 for previous
+clients. Saved custom rules are normalized when read. The direct TensorFold endpoint
+serves only `qwen4-fp8`. Existing history retains the original model names.
 
 Explicit chat/project effort choices persist and override Auto; the injected
 policy instructs local children to preserve that explicit choice. An external
@@ -41,11 +43,92 @@ model must receive a supported effort. Existing saved manual high settings are
 not silently reset: choose Auto in the conversation header to adopt selection.
 
 Effort does not increase decode throughput or guarantee correctness. All local
-efforts use one resident model and a 262,144-token slot. The FP4 reference
-runtime uses FP8 target KV/BF16 draft KV; the retained IQ4_XS rollback runtime
-uses Q8 KV. This serving choice does not change routing or privacy approval.
-Input and
-output share that context; the task deadline is a separate control.
+efforts use one resident model and a 262,144-token slot. The deployed
+[TensorFold profile](../deploy/spark/tensorfold-qwen4/README.md) uses Qwen4
+FP8 source weights, FP8 KV and a DFlash2 drafter. Qwen 3.8 and Nemotron
+stay stopped. Cloud approvals remain separate from local effort.
+Input and output share that context. The task deadline is a separate control.
+
+## Reusing tool results
+
+When you ask Prime to use a completed lookup, you can refer to the item
+indirectly if a single record clearly fits. Name the target when several
+items could match. Prime should ask for clarification if a target conflicts
+with the recorded result.
+
+On local Qwen requests with automatic tool selection, the gateway matches
+the latest group of replies to function calls by ID, including parallel
+calls that finish out of order. It adds a short reminder to use the recorded
+values and preserve their types. The reminder contains no tool data.
+It requires a complete exchange in this turn, unique IDs, small JSON objects
+(up to 16,384 characters each) and agreement on fields shared by the
+arguments and result. Parallel replies receive separate guidance to
+select only the requested record when a user asks about a single item.
+Failure flags prompt Qwen to check for a blocker and respect access denials.
+Partial or ambiguous pairings and custom schemas receive no reminder.
+
+For an explicit instruction to rely only on prior results, the gateway
+removes tool definitions from the final generation and checks the whole
+reply before forwarding it, including streaming responses. This also
+applies to simple JSON readbacks of paired lookups. For one explicit
+alphanumeric target and an agreed identifier field, unrelated result bodies
+are withheld. The model still evaluates the evidence. It can ask for
+clarification or describe a blocker. Normal follow-up actions can still use
+tools under existing permission checks.
+
+This recognizes common English instructions. It cannot replace permissions
+or a separate policy for private data. With the TensorFold override enabled,
+the gateway assigns a different prompt cache partition per authenticated
+owner. Client-supplied cache salts cannot select another owner's partition.
+Keep local-only conversations on the local route. No external approvals
+are created by the engine switch.
+
+## Structured results in OpenShell chats
+
+To request a JSON object, start a new message with a directive on its own
+line. Give the task on the following line.
+
+```text
+@json dimensions_mm,printable,failed_checks
+Review the bracket dimensions and flag any failed print checks.
+```
+
+Prime also recognizes a standalone first line such as
+`Return JSON with keys: dimensions_mm, printable, failed_checks` followed by
+a task. The field list applies to this turn only. Use 1–16 distinct
+names starting with an ASCII letter, up to 40 letters, digits or underscores.
+Validate the keys, types and values before consuming any model output.
+The agent can report a blocker instead of returning an object.
+
+The local gateway checks bounded single-answer JSON attempts for exact keys,
+duplicates and non-finite numbers. On a format error it requests at most one
+correction with no tools. Matched Auto echoes also require identical typed
+values. Tool calls, incomplete streams and plain-text blockers do not trigger
+a retry. The gateway buffers contract replies up to 4 MiB. Larger first
+responses pass through without repair. Ordinary replies stream normally.
+This check cannot establish factual correctness or replace adapter validation.
+
+For a simple result that should be repeated unchanged, use a separate request.
+
+```text
+@echo-json batch,count
+Use IPython to read the last JSON line of /project/batches.txt and print it once.
+```
+
+With Auto, the local Qwen gateway can turn off thinking and further tool
+selection for the final generation after one matching IPython result. It checks
+the call ID, requested fields and a single small JSON object of integers,
+booleans or short identifiers. Ambiguous output, retries, additional tool
+calls, manual effort or an incompatible request leave inference unchanged.
+The model still generates the reply. This is neither a byte-for-byte guarantee
+nor a filter for sensitive data. Use it only for safe, non-sensitive data.
+Keep approvals, access checks and decisions outside the echo step.
+No change to external routing, tool grants or cloud consent is implied.
+
+When preparing public copy, Prime is instructed to use verified facts and
+avoid inferring product properties from a code. For ambiguous send or publish
+requests it should clarify the specific item and destination. These are
+model instructions. Action permissions and review stay with the tools.
 
 ## Initial model routing
 

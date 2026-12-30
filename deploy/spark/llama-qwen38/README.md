@@ -1,10 +1,9 @@
 # Qwen 3.8 Flash-Next service
 
-This is the retained IQ4_XS/Q8 alternative on `main`. The active reference
-deployment uses the [reviewed FP4 runtime](../vllm-qwen38/README.md). Keep this
-service stopped when FP4 is active: both use `127.0.0.1:30001` and Prime's
-`spark-qwen/qwen3.8-flash-next` selector. The following instructions describe the
-pinned llama.cpp setup for an explicit IQ4 installation or rollback.
+This is the retained IQ4_XS/Q8 alternative. The active reference deployment
+uses [Qwen4](../vllm-qwen4/README.md). Keep this service stopped while Qwen4
+or Qwen 3.8 FP4 is active. All share the same loopback port. Restore the
+corresponding historical catalog and runner together for rollback.
 
 ## Model files
 
@@ -96,5 +95,5 @@ if desired. The second measures short low/high responses, then a roughly
 around 15 minutes on this Spark; it fails below the 15% MemAvailable reserve.
 This is not an exhaustive accuracy benchmark or a multi-user capacity guarantee.
 
-The endpoint must remain loopback-only. Qwen 3.8 is the only shipped Qwen local
-runtime in this branch.
+The endpoint must remain loopback-only. Use the matching earlier Prime
+catalog for this rollback service.

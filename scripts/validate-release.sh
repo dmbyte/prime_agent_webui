@@ -111,6 +111,16 @@ required=(
   deploy/spark/llama-qwen38/llama.env.template
   deploy/spark/llama-qwen38/start.sh
   deploy/spark/systemd/llama-qwen38.service
+  deploy/spark/prime/migrate-qwen4-policies.py
+  deploy/spark/systemd/vllm-qwen4.service
+  deploy/spark/systemd/tensorfold-qwen4.service
+  deploy/spark/tensorfold-qwen4/start.py
+  deploy/spark/tensorfold-qwen4/build.sh
+  deploy/spark/tensorfold-qwen4/runtime.env
+  deploy/spark/tensorfold-qwen4/README.md
+  deploy/spark/vllm-qwen4/start.py
+  deploy/spark/vllm-qwen4/stage.py
+  deploy/spark/vllm-qwen4/README.md
   deploy/spark/systemd/vllm-qwen38.service
   deploy/spark/vllm-qwen38/start.py
   deploy/spark/vllm-qwen38/README.md
@@ -134,7 +144,8 @@ bash -n install.sh deploy/spark/update/update-prime-agent.sh deploy/spark/update
   deploy/spark/prime/install-skills.sh \
   deploy/spark/openshell/install.sh deploy/spark/openshell/install-update-guards.sh deploy/spark/openshell/install-hosting.sh deploy/spark/openshell/provision-volumes.sh \
   deploy/spark/container/prime-container-entrypoint.sh
-python3 -m compileall -q deploy/spark/dashboard deploy/spark/container deploy/spark/prime deploy/spark/vllm-qwen38
+bash -n deploy/spark/tensorfold-qwen4/build.sh
+python3 -m compileall -q deploy/spark/dashboard deploy/spark/container deploy/spark/prime deploy/spark/vllm-qwen38 deploy/spark/vllm-qwen4 deploy/spark/tensorfold-qwen4
 python3 -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM'
 test_lock=$(mktemp)
 trap 'rm -f "$test_lock"' EXIT

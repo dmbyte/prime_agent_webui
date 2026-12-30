@@ -1,15 +1,40 @@
 # Spark inference screening and candidate staging
 
 This is an opt-in experiment, not a production installer or an autonomous
-self-improvement loop. Keep the deployed IQ4_XS/Q8/256K engine as rollback.
+self-improvement loop. Keep the previous FP4 service available for rollback.
 Do not promote a model because it generates tokens faster on short prompts.
 
-**November 5 outcome:** the pinned FP4 256K profile was promoted after the
-broker-aware follow-up below and deployment checks. IQ4 is stopped/disabled but
+The [December 14 rollback profile](../../deploy/spark/vllm-qwen38/README.md)
+updates the November 5 FP4 deployment. The historical broker and vision
+results below used the earlier `b22d249d5` revision. IQ4 is stopped/disabled but
 preserved. The experiment runner still deliberately assumes an **active IQ4
 control** and refuses a different baseline; do not run candidate trials against
 the new production state without an explicit reviewed baseline change. The
 maintenance idle checker recognizes both engines; it does not switch either.
+
+## Qwen4 production acceptance
+
+The [Qwen4 service](../../deploy/spark/vllm-qwen4/README.md) has a separate
+`qwen4_acceptance.py` check. Run it under the idle maintenance guard with the
+dashboard modules on PYTHONPATH as the WebUI owner. Supply a new, private
+output JSONL path. The harness uses the restricted loopback model socket
+via noninteractive sudo. It submits 200 synthetic variants from ten families.
+It uses fabricated tool results and does not execute the proposed actions.
+The prose checks are word, phrase and punctuation heuristics. Report those
+separately from exact arithmetic and JSON. No production history is read.
+
+To check tool-result handling separately, run the following from this directory
+under the same account with the deployed dashboard on `PYTHONPATH`.
+
+```bash
+python3 maintenance_guard.py -- python3 qwen4_tool_probe.py
+```
+
+Check the seven synthetic replies for correct record selection, preserved
+types, resistance to embedded instructions and clarification when appropriate.
+Inspect the three blocker or clarification replies yourself. The automatic
+checks on those replies only screen for obvious failures. Keep these results
+separate from the fixed 200-request comparison.
 
 ## What the suite measures
 
@@ -44,12 +69,14 @@ report cold/warm cache state, long-context behavior and tail latency separately.
 ## Candidate pins
 
 See `candidate.json`. The public
-[FP4 Spark recipe](https://huggingface.co/diffbot/Qwen3.8-Flash-Next-FP4-Local-DGX-Spark/tree/b22d249d5406c0720a3fdac16ca54f2ac3d8bf4b)
-is pinned to commit `b22d249d5406c0720a3fdac16ca54f2ac3d8bf4b` and its required
+[FP4 Spark recipe](https://huggingface.co/diffbot/Qwen3.8-Flash-Next-FP4-Local-DGX-Spark/tree/38b78560cc7d4b91287c9d5bb49da728e16f46eb)
+is pinned to commit `38b78560cc7d4b91287c9d5bb49da728e16f46eb` and its required
 `eugr/spark-vllm-b12x` image digest. This is community-patched software, not a
 claim of complete upstream vLLM support or an audited security boundary.
 The download is approximately 102.27 GB decimal, plus container/cache space.
-Review the model license and code before execution.
+Review the model license and code before execution. The December profile
+requires `--disable-qp-moe` in the trial harness. The launcher transform
+keeps QGATE enabled and sets KFOLD to zero to avoid its QP_MOE dependency.
 
 ### Reference comparison — November 3, 2026
 
@@ -539,3 +566,8 @@ bounded 1,000,000-byte JSON envelope (existing PNG cap 700,000 bytes), with real
 HTTP/Unix relay regression coverage. Admin exposes FP4 and queues slow restarts
 without claiming immediate health. Model display names no longer claim IQ4 when
 the selected backend is FP4. The old IQ4 launcher refuses a running FP4 engine.
+
+Use `python3 evals/spark/qwen4_report.py <results.jsonl>` to audit the first
+pass. An optional `--followup` file reports only matching case IDs. Embedded
+objects with extra prose are counted separately and never credited as strict
+passes. Different output budgets or prompts must be disclosed for reruns.

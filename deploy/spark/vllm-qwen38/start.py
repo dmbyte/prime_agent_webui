@@ -17,7 +17,7 @@ from prepare_trial import SERVE_SHA256, transform
 
 NAME = 'vllm-qwen38'
 EXPECTED_IMAGE = 'eugr/spark-vllm-b12x@sha256:03a956544e9f9b4b7ba91690469fbe7848bdbef29a7d2e0f5788368467bb3595'
-REVISION = 'b22d249d5406c0720a3fdac16ca54f2ac3d8bf4b'
+REVISION = '38b78560cc7d4b91287c9d5bb49da728e16f46eb'
 
 
 def configuration(root):
@@ -42,7 +42,10 @@ def launcher(source, fingerprint):
     script = transform(source.decode())
     label = '--label prime.model-eval=fp4-20261103'
     if script.count(label) != 1: raise ValueError('Reviewed transform changed')
-    return script.replace(label, '--restart unless-stopped --label prime.inference=qwen-fp4 '
+    if script.count('-e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=0') != 1:
+        raise ValueError('Expected reviewed QGATE/KFOLD settings')
+    return script.replace(label, '--pull=never --restart unless-stopped --label prime.inference=qwen-fp4 '
+        '--label prime.model-revision='+REVISION+' '
         '--label prime.runtime-fingerprint='+fingerprint)
 
 
@@ -65,7 +68,7 @@ def main(check_only=False):
     model, cache = Path(config['model_dir']), Path(config['cache_dir'])
     source = (model/'recipe/serve/serve.sh').read_bytes()
     profile = dict(config,image=EXPECTED_IMAGE,revision=REVISION,context=262144,utilization=.76,
-        sequences=1,batch=8192,mtp=4,qp_moe=0,port=30001,memory='98g',version=1,
+        sequences=1,batch=8192,mtp=4,qp_moe=0,qgate=1,kfold=0,port=30001,memory='98g',version=2,
         launcher_sha256=hashlib.sha256(transform(source.decode()).encode()).hexdigest())
     fingerprint = hashlib.sha256(json.dumps(profile,sort_keys=True).encode()).hexdigest()
     script = launcher(source,fingerprint)
@@ -74,6 +77,7 @@ def main(check_only=False):
     if current:
         labels = current['Config'].get('Labels',{})
         if (labels.get('prime.inference') != 'qwen-fp4'
+                or labels.get('prime.model-revision') != REVISION
                 or labels.get('prime.runtime-fingerprint') != fingerprint
                 or current['Config'].get('Image') != EXPECTED_IMAGE):
             raise RuntimeError('Existing FP4 container differs; review it explicitly, never overwrite')
@@ -82,6 +86,9 @@ def main(check_only=False):
     if check_only:
         print('FP4 preflight passed: pinned configuration/image/launcher and container ownership',flush=True)
         return
+    qwen4 = inspect('vllm-qwen4')
+    if qwen4 and qwen4['State']['Running']:
+        raise RuntimeError('Qwen4 is running. Switch during idle maintenance.')
     prior = inspect('llama-qwen38')
     if prior and prior['State']['Running']:
         raise RuntimeError('IQ4 is running; use an admitted idle-time switch')

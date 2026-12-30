@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "repository": "diffbot/Qwen3.8-Flash-Next-FP4-Local-DGX-Spark",
-  "revision": "b22d249d5406c0720a3fdac16ca54f2ac3d8bf4b",
+  "revision": "38b78560cc7d4b91287c9d5bb49da728e16f46eb",
   "image": "eugr/spark-vllm-b12x@sha256:03a956544e9f9b4b7ba91690469fbe7848bdbef29a7d2e0f5788368467bb3595",
-  "expected_download_bytes": 102267194619,
+  "expected_download_bytes": 102272647041,
   "trial_port": 30002,
   "trial_name": "prime-eval-qwen-fp4",
   "production_service": "vllm-qwen38.service",
   "rollback_service": "llama-qwen38.service",
-  "status": "reference_256k_profile_promoted_2026_11_05"
+  "status": "reference_256k_profile_promoted_2026_12_14"
 }

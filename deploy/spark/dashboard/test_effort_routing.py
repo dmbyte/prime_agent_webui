@@ -11,6 +11,18 @@ spec.loader.exec_module(api)
 
 
 class EffortRoutingTests(unittest.TestCase):
+    def test_result_contract_is_per_turn_and_manual_effort_wins(self):
+        self.assertEqual(api.result_contract("text\n@json a,b\nread", "auto"), "")
+        for directive in ("@json a,a", "@json x!", "@echo-json " + "a" * 41, "@json a,"):
+            self.assertEqual(api.result_contract(directive + "\nread", "auto"), "")
+        self.assertIn("only these keys: a, b", api.result_contract("@json a,b\nread", "auto"))
+        with mock.patch.object(api, "container_mode", return_value=True):
+            for level in ("low", "medium", "high", "auto"):
+                text = api.runtime_context({}, level, "@echo-json a, b\nread")
+                self.assertEqual("Auto JSON echo: a,b" in text, level == "auto")
+                self.assertIn("Return that object unchanged", text)
+            self.assertNotIn("Auto JSON echo", api.runtime_context({}))
+
     def test_routine_auto_is_low(self):
         for text in ('Hello', 'Summarize these notes', 'What is 21 times 2?'):
             self.assertEqual(api.resolve_effort('auto', text, {})[0], 'low')
@@ -54,8 +66,8 @@ class EffortRoutingTests(unittest.TestCase):
         self.assertNotIn('spark-nemotron/nemotron-3.5-lightning', settings['enabledModels'])
 
     def test_auto_setting_never_becomes_native_cli_default(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(api.legacy, 'SETTINGS', Path(directory)/'settings.json'), mock.patch.object(api.legacy, 'model_catalog', return_value=[{'provider':'spark-qwen','model':'qwen3.8-flash-next','configured':True}]):
-            result=api.legacy.save_settings({'provider':'spark-qwen','model':'qwen3.8-flash-next','thinking':'auto',
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(api.legacy, 'SETTINGS', Path(directory)/'settings.json'), mock.patch.object(api.legacy, 'model_catalog', return_value=[{'provider':'spark-qwen','model':'qwen4-fp8','configured':True}]):
+            result=api.legacy.save_settings({'provider':'spark-qwen','model':'qwen4-fp8','thinking':'auto',
                 'reserveTokens':8192,'keepRecentTokens':12000,'enabledProviders':['spark-qwen']})
             self.assertEqual(result['thinking'],'auto')
             self.assertEqual(json.loads(api.legacy.SETTINGS.read_text())['defaultThinkingLevel'],'low')

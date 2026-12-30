@@ -67,7 +67,7 @@ Use the synchronous KVMClient API; do not invent methods. If any unexpected erro
     sys.path.insert(0,str(Path(__file__).parent.parent/'dashboard'))
     import api_v2
     settings={'provider':'spark-nemotron','model':'nemotron-3.5-lightning',
-              'enabledModels':['spark-nemotron/nemotron-3.5-lightning','spark-qwen/qwen3.8-flash-next']}
+              'enabledModels':['spark-nemotron/nemotron-3.5-lightning','spark-qwen/qwen4-fp8']}
     route=api_v2.route_task(prompt,settings,profile=policy['profile'])
     provider,model=route['provider'],route['model']
     if '--nemotron' in sys.argv: provider,model=api_v2.NEMOTRON_ROUTE

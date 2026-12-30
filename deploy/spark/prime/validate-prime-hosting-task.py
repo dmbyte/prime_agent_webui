@@ -27,7 +27,7 @@ Then import its actual WebHost client, create that fixture directory and index.h
 Create ONE static service named agent-fixture-{task_id[:12]}, task scope, one-hour TTL. Assert its returned externalUrl equals url and starts http://{address}: and its status is running. Assert your service appears in WebHost.list().
 Use try/finally to stop ONLY the service you created. Verify it no longer appears in your list. Do not make HTTP requests yourself, invent tool APIs, or print environment variables/tokens. Do not retry failed operations.
 Return PRIME_HOSTING_AGENT_PASS only if every assertion passed and cleanup succeeded; otherwise report the exact failure. This test is explicitly authorized to publish that synthetic file on the LAN.'''
-    process = subprocess.Popen(broker_command(task_id, owner, policy,'spark-qwen','qwen3.8-flash-next','high'),
+    process = subprocess.Popen(broker_command(task_id, owner, policy,'spark-qwen','qwen4-fp8','high'),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     events = queue.Queue()
     def read():

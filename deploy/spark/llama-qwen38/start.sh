@@ -10,6 +10,11 @@ if docker inspect vllm-qwen38 --format '{{.State.Running}}' 2>/dev/null | grep -
   exit 1
 fi
 
+if docker inspect vllm-qwen4 --format '{{.State.Running}}' 2>/dev/null | grep -qx true; then
+  echo 'Qwen4 is running. Switch during idle maintenance.' >&2
+  exit 1
+fi
+
 image="${IMAGE:-local/llama-qwen38-mtp:560abb66}"
 container="${CONTAINER_NAME:-llama-qwen38}"
 model_dir="${MODEL_DIR:-/home/dbyte/models/qwen38-flash-next-ud-iq4-xs}"

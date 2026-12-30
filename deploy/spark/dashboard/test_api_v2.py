@@ -18,12 +18,22 @@ SPEC.loader.exec_module(api)
 
 
 class DashboardV2Tests(unittest.TestCase):
+    def test_tensorfold_restart_excludes_competing_engines(self):
+        with mock.patch.object(api, "qwen_service", return_value="tensorfold-qwen4"), \
+             mock.patch.object(api.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            name = "tensorfold-qwen4"
+            self.assertEqual(api.request_service_restart(name, name)["status"], "queued")
+            for old in ("vllm-qwen4", "llama-qwen38", "vllm-nemotron35"):
+                with self.assertRaises(ValueError):
+                    api.request_service_restart(old, old)
+            self.assertEqual(run.call_count, 1)
+
     def test_slow_model_restart_is_queued_not_claimed_healthy(self):
         with mock.patch.object(api.subprocess,'run',return_value=mock.Mock(returncode=0)) as run:
-            self.assertEqual(api.request_service_restart('vllm-qwen38','vllm-qwen38'),
-                {'restartRequested':'vllm-qwen38','status':'queued'})
-            self.assertEqual(run.call_args.args[0],['systemctl','--user','restart','--no-block','vllm-qwen38'])
-        for name,confirm in (('vllm-qwen38','yes'),('arbitrary','arbitrary')):
+            self.assertEqual(api.request_service_restart('vllm-qwen4','vllm-qwen4'),
+                {'restartRequested':'vllm-qwen4','status':'queued'})
+            self.assertEqual(run.call_args.args[0],['systemctl','--user','restart','--no-block','vllm-qwen4'])
+        for name,confirm in (('vllm-qwen4','yes'),('arbitrary','arbitrary')):
             with mock.patch.object(api.subprocess,'run') as run:
                 with self.assertRaises(ValueError): api.request_service_restart(name,confirm)
                 run.assert_not_called()
@@ -44,7 +54,7 @@ class DashboardV2Tests(unittest.TestCase):
             self.assertIn("must not generate nontrivial code", general)
             self.assertNotIn("KVM screenshot", general)
             for profile in ("general", "development", "cad", "finance", "review", "network-operations"):
-                self.assertIn("model='spark-qwen/qwen3.8-flash-next'", api.runtime_context({"profile": profile}))
+                self.assertIn("model='spark-qwen/qwen4-fp8'", api.runtime_context({"profile": profile}))
         with mock.patch.object(api, "container_mode", return_value=False):
             self.assertEqual(api.runtime_context({"profile": "network-operations"}), "")
 
@@ -705,7 +715,7 @@ for line in sys.stdin:
         self.assertIn(["systemctl", "is-active", "prime-runner-broker"], calls)
         self.assertIn(["systemctl", "is-active", "prime-model-gateway"], calls)
         self.assertIn(["systemctl", "--user", "is-active", "prime-dashboard-api"], calls)
-        self.assertIn(["systemctl", "--user", "is-active", "vllm-qwen38"], calls)
+        self.assertIn(["systemctl", "--user", "is-active", "vllm-qwen4"], calls)
 
     def test_container_sessions_are_resolved_per_authenticated_owner(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(api.os.environ, {"PRIME_TASK_RUNTIME":"openshell", "PRIME_RUNNER_STORAGE":directory}):
@@ -770,7 +780,7 @@ for line in sys.stdin:
     def settings(self, provider="spark-nemotron", model="nemotron-3.5-lightning", qwen=True, codex=False):
         enabled = ["spark-nemotron/nemotron-3.5-lightning"]
         if qwen:
-            enabled.append("spark-qwen/qwen3.8-flash-next")
+            enabled.append("spark-qwen/qwen4-fp8")
         if codex:
             enabled.append("openai-codex/gpt-5.6-sol")
         return {"provider": provider, "model": model, "thinking": "low", "enabledModels": enabled}

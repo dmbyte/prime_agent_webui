@@ -83,7 +83,7 @@ def main():
             sid = api.recover_failed_task_conversation({'id':task_id, 'owner':args.owner,
                 'submittedMessage':'Remember this recovery code: '+memory,
                 'rpcError':'Synthetic pre-start failure for validation only.',
-                'provider':'spark-qwen','model':'qwen3.8-flash-next','thinking':'low',
+                'provider':'spark-qwen','model':'qwen4-fp8','thinking':'low',
                 'projectId':project}, 'failed')
             path = api.legacy.session_path(sid, api.session_root(args.owner))
             if legacy:

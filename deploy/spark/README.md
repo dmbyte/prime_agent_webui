@@ -6,11 +6,10 @@ model; Nemotron service/model artifacts are retained but disabled on migrated
 systems. A new installation needs only Qwen, not both engines.
 
 The active model API binds only to `127.0.0.1:30001`. Prime defaults to
-`spark-qwen/qwen3.8-flash-next` using the reviewed FP4 GB10/b12x runtime,
+`spark-qwen/qwen4-fp8` using the reviewed Qwen4 FP8 runtime,
 adaptive effort and 262,144 context tokens. See the
-[exact FP4 installation and rollback profile](vllm-qwen38/README.md) for pinned
-weights, runtime, cache precision and memory limits. IQ4_XS/Q8 is the retained
-alternative, not the active default. See the
+[Qwen4 installation and rollback profile](tensorfold-qwen4/README.md) for pinned
+weights, runtime, cache precision and memory limits. Qwen 3.8 FP4 and IQ4_XS/Q8 are rollback options. See the
 [root comparison](../../README.md#why-one-qwen-model-instead-of-two-local-models)
 for measured accuracy/performance and concurrency tradeoffs.
 
@@ -25,9 +24,9 @@ branch. Source/model artifacts for the pinned Qwen runtime must be staged first.
 2. On an existing dual-model installation, back up Qwen config/start script,
    stop and disable Nemotron, and set its Docker restart policy to `no`.
    Retain its artifacts. Skip Nemotron entirely on fresh installations.
-3. Install the reviewed FP4 runtime from `deploy/spark/vllm-qwen38/README.md`
-   and confirm `http://127.0.0.1:30001/v1/models` responds. Keep the IQ4 runtime
-   stopped if retained for rollback; the two use the same endpoint.
+3. Install the reviewed Qwen4 runtime from `deploy/spark/tensorfold-qwen4/README.md`
+   and confirm `http://127.0.0.1:30001/v1/models` responds. Keep the older Qwen
+   runtimes stopped. All models share this endpoint.
 4. Copy `deploy/spark/prime/models.json` and
    `deploy/spark/prime/settings.json` into `~/.prime/agent/` so the WebUI and
    Prime default to Qwen/Auto on a fresh installation. On an existing install,
@@ -47,7 +46,7 @@ The expected steady state is:
 - `prime-dashboard-api`, `prime-web`, `prime-model-gateway`,
   `prime-runner-broker`, and `openshell-gateway` active.
 - `vllm-nemotron35` stopped/disabled (or absent on a new install).
-- `vllm-qwen38` active on `127.0.0.1:30001`; `llama-qwen38` stopped if retained.
+- `tensorfold-qwen4` active on `127.0.0.1:30001`. Keep vLLM and llama.cpp model services stopped.
 - `prime-kvm-broker` and `prime-hosting-broker` active; their dedicated service
   sandboxes are created only on demand. Hosting exposes only explicitly staged
   public content over LAN HTTP; see [hosting controls](../../docs/lan-web-hosting.md).

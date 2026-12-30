@@ -136,7 +136,9 @@ def idle_lease(busy):
             raise BlockingIOError('A sandbox or console is still open')
         metrics = local_http('/metrics')
         found = set()
-        names = {'vllm:num_requests_running', 'vllm:num_requests_waiting'}
+        families = [{prefix + ':num_requests_running', prefix + ':num_requests_waiting'}
+                    for prefix in ('vllm', 'tensorfold')]
+        names = set.union(*families)
         for line in metrics.splitlines():
             if not line or line.startswith('#'):
                 continue
@@ -145,7 +147,7 @@ def idle_lease(busy):
                 found.add(name)
                 if float(line.split()[-1]) != 0:
                     raise BlockingIOError('Local model is busy')
-        if found != names:
+        if found not in families:
             raise RuntimeError('Cannot establish local model idle state')
         yield
     finally:
@@ -154,8 +156,8 @@ def idle_lease(busy):
 
 def review_model(record):
     models = json.loads(local_http('/v1/models'))['data']
-    # vLLM advertises both the canonical FP4 name and Prime's served alias.
-    selected = next((row for row in models if row.get('id') == 'qwen3.8-flash-next'), None)
+    selected = next((row for model_id in ('qwen4-fp8', 'qwen3.8-flash-next')
+                     for row in models if row.get('id') == model_id), None)
     if selected is None and len(models) == 1:
         selected = models[0]
     if selected is None:
@@ -177,7 +179,7 @@ def review_model(record):
              'Never suggest bypassing the reviewed version pin. Missing/truncated evidence is a limitation.'},
             {'role': 'user', 'content': json.dumps(prompt)}],
         'max_tokens': 6000, 'temperature': 0.2,
-        'chat_template_kwargs': {'reasoning_effort': 'medium'}, 'stream': False}, timeout=180))
+        'reasoning_effort': 'high' if model == 'qwen4-fp8' else 'medium', 'stream': False}, timeout=180))
     choice = response['choices'][0]
     content = choice['message'].get('content')
     if not isinstance(content, str) or not content.strip():

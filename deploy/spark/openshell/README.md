@@ -93,7 +93,7 @@ Run on Ubuntu 24.04 ARM64 DGX Spark as the non-root WebUI/Docker owner.
 WebUI Auto starts the parent at low effort. Prime may select medium or high for
 bounded child tasks and use an exact external model listed by the protected
 gateway at `http://127.0.0.1:31000/routing-models` inside the sandbox. Local Qwen
-high is natively extra-high; routine coding need not jump to that level.
+Medium selects native high and High selects extra-high. Routine coding stays low.
 Explicit chat/project effort remains authoritative for local children.
 
 The installer adds the policy module and the root-only

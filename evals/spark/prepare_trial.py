@@ -9,11 +9,14 @@ import hashlib
 import json
 from pathlib import Path
 
-SERVE_SHA256 = '3557943f04a4d0541d5e78a4709056b46ad9278c102bb7c20a349aaae58eac9f'
+SERVE_SHA256 = '5bb187e32c40d67be053db96ff1842bdb53f3a82572e80b1b1c3829ddaa0fdd1'
 
 
 def transform(source):
     replacements = {
+        # KFOLD imports a hook that is not mounted with QP_MOE disabled.
+        '-e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=1':
+            '-e VLLM_N91_QGATE=1 -e VLLM_N91_KFOLD=0',
         'docker rm -f "$NAME" >/dev/null 2>&1 || true':
             'if docker inspect "$NAME" >/dev/null 2>&1; then echo "Trial container already exists; refusing replacement" >&2; exit 1; fi',
         'docker run -d --name "$NAME"':

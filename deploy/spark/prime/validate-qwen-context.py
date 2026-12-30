@@ -33,7 +33,7 @@ def main():
     try:
         for effort in ('low','xhigh'):
             start=time.monotonic()
-            result=post('/v1/chat/completions',{'model':'qwen3.8-flash-next','messages':[{'role':'user','content':'Calculate 37 * 19. Reply with only the integer.'}], 'reasoning_effort':effort,'max_tokens':512,'temperature':0})
+            result=post('/v1/chat/completions',{'model':'qwen4-fp8','messages':[{'role':'user','content':'Calculate 37 * 19. Reply with only the integer.'}], 'reasoning_effort':effort,'max_tokens':512,'temperature':0})
             content=result['choices'][0]['message'].get('content','').strip()
             assert content=='703', (effort,content)
             print(json.dumps({'effort':effort,'seconds':round(time.monotonic()-start,2),'usage':result.get('usage'),'timings':result.get('timings'),'answer':content}),flush=True)
@@ -42,14 +42,15 @@ def main():
             # instruction model may immediately emit EOS for a raw document.
             # Count the rendered template, leaving room for Prime's 8K reserve.
             filler='This is an ordinary archive entry without any access marker.\n'
-            unit=len(post('/tokenize',{'content':filler,'add_special':False})['tokens'])
+            unit=post('/tokenize',{'model':'qwen4-fp8','prompt':filler,'add_special_tokens':False})['count']
             repetitions=(250000-128)//unit
             document='Document. The unique access marker is OAK-7391-LIME. Remember it.\n'+filler*repetitions
             document+='\nQuestion: What was the unique access marker at the beginning? Reply with only that marker.'
-            payload={'model':'qwen3.8-flash-next','messages':[{'role':'user','content':document}],
+            payload={'model':'qwen4-fp8','messages':[{'role':'user','content':document}],
                      'reasoning_effort':'low','max_tokens':512,'temperature':0}
-            rendered=post('/apply-template',payload)['prompt']
-            count=len(post('/tokenize',{'content':rendered,'add_special':False,'parse_special':True})['tokens'])
+            rendered=post('/tokenize',{key:payload[key] for key in ('model','messages','reasoning_effort')})
+            assert rendered['max_model_len']==262144
+            count=rendered['count']
             assert 240000 <= count <= 253952, f'Unexpected chat input size: {count}'
             print(json.dumps({'long_prompt_tokens':count,'status':'prefilling_chat'}),flush=True)
             start=time.monotonic()

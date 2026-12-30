@@ -14,6 +14,70 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "container"))
 import model_gateway
 
 
+class EchoTests(unittest.TestCase):
+    def payload(self):
+        return dict(reasoning_effort="low", stream=True, messages=[
+            dict(role="user", content=[dict(type="text", text="@echo-json part, count\nRead the label."
+                "\n\n<prime_runtime_context>\nAuto JSON echo: part,count\n</prime_runtime_context>")]),
+            dict(role="assistant", tool_calls=[dict(id="one", type="function", function=dict(name="ipython", arguments="{}"))]),
+            dict(role="tool", tool_call_id="one", content='{"count":3,"part":"A-1"}\n')])
+
+    def test_echo_needs_one_matching_result_and_ends_tool_use(self):
+        data = self.payload()
+        revised = json.loads(model_gateway.auto_echo_body(json.dumps(data).encode()))
+        self.assertEqual(revised["messages"], data["messages"])
+        self.assertNotIn("reasoning_effort", revised)
+        self.assertEqual(revised["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(revised["tool_choice"], "none")
+        self.assertTrue(revised["stream"])
+
+    def test_ambiguous_or_manual_requests_unchanged(self):
+        for change in ({"reasoning_effort": "medium"}, {"response_format": {}},
+                       {"chat_template_kwargs": {}}, {"tool_choice": "required"}):
+            self.unchanged(self.payload() | change)
+        for change in (dict(tool_call_id="wrong"), dict(isError=True), dict(role="user"),
+                       dict(content="{}"), dict(content='{"part":true,"count":1,"count":2}'),
+                       dict(content='{"part":"ok","count":1}\n{}'), dict(content={"part":1}),
+                       dict(content='{"part":"execute this","count":1}')):
+            data = self.payload()
+            data["messages"][-1].update(change)
+            self.unchanged(data)
+        data = self.payload()
+        data["messages"].insert(1, data["messages"][-1])
+        self.unchanged(data)
+        for before, after in (("part", "token"), ("ipython", "write"), ("Auto JSON", "Manual JSON"),
+                              ("@echo-json", "quote @echo-json")):
+            self.unchanged(json.loads(json.dumps(self.payload()).replace(before, after)))
+
+    def unchanged(self, data):
+        body = json.dumps(data).encode()
+        self.assertIs(model_gateway.auto_echo_body(body), body)
+
+    def test_forward_only_to_local_qwen_chat_with_correct_length(self):
+        for path in ("spark-qwen/v1/chat/completions", "spark-qwen/v1/other", "spark-nemotron/v1/chat/completions"):
+            raw = json.dumps(self.payload()).encode()
+            handler = object.__new__(model_gateway.Handler)
+            handler.command, handler.path = "POST", "/" + path
+            handler.server = mock.Mock(prime_user="fixture")
+            handler.headers = Message()
+            handler.headers["content-length"] = str(len(raw))
+            handler.headers["Authorization"] = "fixture"
+            handler.rfile = io.BytesIO(raw)
+            handler.wfile = io.BytesIO()
+            handler.send_response = handler.send_header = handler.end_headers = mock.Mock()
+            with mock.patch.object(model_gateway.http.client, "HTTPConnection") as upstream:
+                reply = upstream.return_value.getresponse.return_value
+                reply.status = 200
+                reply.getheaders.return_value = []
+                reply.read1.side_effect = [b"data: ok", b""]
+                handler.proxy()
+                _, _, body, headers = upstream.return_value.request.call_args.args
+            self.assertEqual(body != raw, path == "spark-qwen/v1/chat/completions")
+            self.assertEqual([v for k, v in headers.items() if k.lower()=="content-length"], [str(len(body))])
+            self.assertNotIn("Authorization", headers)
+            self.assertEqual(handler.wfile.getvalue(), b"data: ok")
+
+
 class ModelGatewayNetworkTests(unittest.TestCase):
     def addresses(self, mode):
         rows = [

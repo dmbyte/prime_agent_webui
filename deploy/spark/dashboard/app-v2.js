@@ -150,7 +150,126 @@ async function saveConversationPolicy(){const policy=currentTaskPolicy();if(!cur
 function configureTaskPolicy(){PrimeTimeout.configure("taskTimeout",state?.taskCapabilities);const capabilities=state?.taskCapabilities||{},networks=new Set(capabilities.networkModes||["restricted"]),profiles=new Set(capabilities.profiles||["general"]),approvals=new Set(capabilities.approvalModes||["manual"]);for(const option of $("networkMode").options)option.hidden=option.disabled=!networks.has(option.value);if(!networks.has($("networkMode").value))$("networkMode").value="restricted";for(const option of $("taskProfile").options)option.hidden=option.disabled=!profiles.has(option.value)||(option.value==="network-operations"&&!networks.has("lan"));if($("taskProfile").selectedOptions[0]?.disabled)$("taskProfile").value="general";for(const option of $("approvalMode").options)option.hidden=option.disabled=!approvals.has(option.value);if(!approvals.has($("approvalMode").value))$("approvalMode").value="manual";if($("localPathButton"))$("localPathButton").hidden=!capabilities.localPathAccess;renderSandboxStatus()}
 function configureProjectPolicy(){PrimeTimeout.configure("projectTimeout",state?.taskCapabilities);const capabilities=state?.taskCapabilities||{},networks=new Set(capabilities.networkModes||["restricted"]),profiles=new Set(capabilities.profiles||["general"]),approvals=new Set(capabilities.approvalModes||["manual"]);for(const option of $("projectNetworkMode").options)option.hidden=option.disabled=!networks.has(option.value);if(!networks.has($("projectNetworkMode").value))$("projectNetworkMode").value="restricted";for(const option of $("projectTaskProfile").options)option.hidden=option.disabled=!profiles.has(option.value)||(option.value==="network-operations"&&!networks.has("lan"));if($("projectTaskProfile").selectedOptions[0]?.disabled)$("projectTaskProfile").value="general";for(const option of $("projectApprovalMode").options)option.hidden=option.disabled=!approvals.has(option.value);if(!approvals.has($("projectApprovalMode").value))$("projectApprovalMode").value="manual";$("projectLocalPathsRow").hidden=!capabilities.localPathAccess}
 function renderSandboxStatus(){const sandbox=state?.taskCapabilities?.sandbox||{},box=$("sandboxStatus");if(!box)return;box.querySelector("strong").textContent=sandbox.runtime==="openshell"?`OpenShell ${sandbox.version||""}`.trim():"Host mode";box.querySelector("span").textContent=sandbox.runtime==="openshell"?"Docker sandbox · hard Landlock filesystem policy · direct network default-deny · selected egress via broker":"Tasks run directly under the WebUI owner";box.classList.toggle("active",sandbox.runtime==="openshell")}
-async function load(){const q=encodeURIComponent($("conversationSearch").value),archived=$("showArchived").checked?1:0;state=await request(`/api/state?q=${q}&archived=${archived}`);if(currentProject&&!projectById(currentProject))currentProject=null;const admin=state.identity?.role==="admin";$("openConsole").hidden=!admin;document.querySelector('[data-panel="admin"]').hidden=!admin;document.querySelector(".update-controls").hidden=!admin;$("addProvider").hidden=!admin;configureTaskPolicy();renderTelemetry(state.telemetry);renderConversations();renderUsage();renderSettings();const active=(state.sessions||[]).find(x=>x.id===currentSession);renderActiveConfig(active||null);if(active)applyTaskPolicy(active.taskPolicy||projectById(active.projectId)?.taskPolicy||defaultConversationPolicy());$("updated").textContent=`${state.identity?.user||"User"} · Updated ${new Date().toLocaleTimeString()}`}
+// The optional private compute queue survives task and conversation changes.
+function configureGpuJobs(enabled) {
+  const previous = $("gpuJobsButton");
+  if (previous) {
+    previous.hidden = !enabled;
+    if (!enabled) $("gpuJobsDialog").close();
+    return;
+  }
+  if (!enabled) return;
+  const el = (tag, text, cls) => {
+    const item = document.createElement(tag);
+    if (text !== undefined) item.textContent = text;
+    if (cls) item.className = cls;
+    return item;
+  };
+  const button = el("button", "GPU jobs");
+  button.id = "gpuJobsButton";
+  $("openConsole").before(button);
+  const dialog = el("dialog", undefined, "task-log-dialog gpu-jobs");
+  dialog.id = "gpuJobsDialog";
+  dialog.setAttribute("aria-label", "Private compute jobs");
+  const header = el("header"), close = el("button", "Close");
+  header.append(el("strong", "GPU jobs · L40S"), close);
+  const box = el("section"), selector = el("select"), notice = el("small"), detail = el("article");
+  selector.setAttribute("aria-label", "Select a compute job");
+  notice.setAttribute("role", "status");
+  box.append(selector, notice, detail);
+  dialog.append(header, box);
+  document.body.append(dialog);
+  let timer, generation = 0, updating = false;
+  function render(job) {
+    const summary = el("div", undefined, "gpu-summary");
+    summary.append(el("strong", job.label), el("span", job.state.replaceAll("_", " ")),
+                   el("span", job.device.toUpperCase()), el("code", job.id));
+    const progress = el("progress");
+    progress.max = 100;
+    progress.setAttribute("aria-label", "Job progress");
+    if (job.progress || job.state === "completed") progress.value = job.progress;
+    const measures = el("div", undefined, "gpu-summary");
+    const active = ["queued","running","uploading","cancelling","awaiting_approval"].includes(job.state);
+    const elapsed = Math.max(0, Math.floor(((job.finished || (active ? Date.now()/1000 : job.updated)) - (job.started || job.created))));
+    measures.append(el("span", job.progress ? job.progress+"%" : "No progress reported"),
+                    el("span", elapsed+" s"), el("span", "Inputs "+bytes(job.size)));
+    if (job.device === "gpu" && job.peakGpu != null) {
+      if (job.state === "running") measures.append(el("span", "GPU "+job.gpu+"%"), el("span", "VRAM "+job.memoryMiB+" MiB"));
+      measures.append(el("span", "Peak GPU "+job.peakGpu+"%"),el("span","Peak VRAM "+job.peakMemoryMiB+" MiB"),
+                      el("span","Peak encoder "+job.peakEncoder+"%"));
+    }
+    detail.replaceChildren(summary, progress, measures);
+    const actions = el("div", undefined, "gpu-summary");
+    function control(action, title, question) {
+      const actionButton = el("button", title);
+      actionButton.onclick = async () => {
+        if (updating || !confirm(question+"\n"+job.label+" · "+job.id.slice(0,10))) return;
+        updating = true;
+        clearTimeout(timer);
+        generation++;
+        try {
+          await request("/api/gpu/action", {method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({action,id:job.id,confirm:action})});
+        } catch (err) { alert(err.message); }
+        finally { updating = false; refresh(); }
+      };
+      actions.append(actionButton);
+    }
+    if (job.state === "awaiting_approval") {
+      detail.append(el("p", "The submitted script requests CPU execution on the worker for up to "+job.seconds+" seconds. Review the source in your project before approving."));
+      detail.append(el("pre", Object.entries(job.manifest).map(([name,sha]) => name+"  "+sha).join("\n")));
+      control("approve_cpu", "Approve CPU once", "Run this exact submission using the worker CPU?");
+      control("cancel", "Decline", "Decline CPU execution?");
+    } else if (active && job.state !== "cancelling") {
+      control("cancel", "Cancel job", "Stop this job? Unfinished outputs will be lost.");
+    }
+    for (const [name, info] of Object.entries(job.outputs || {})) {
+      if (job.state !== "completed") break;
+      const link = el("a", name+" · "+bytes(info.bytes));
+      link.href = "/api/gpu/output?"+new URLSearchParams({id:job.id, name});
+      link.download = name;
+      actions.append(link);
+    }
+    detail.append(actions);
+    if (job.error) detail.append(el("p", job.error));
+    if (job.log) detail.append(el("strong","Recent output"),el("pre",job.log));
+    detail.append(el("small","One-second device samples can miss short kernels. Completed jobs are retained for seven days."));
+  }
+  async function refresh(reset = false) {
+    clearTimeout(timer);
+    if (!dialog.open || updating) return;
+    const ticket = ++generation;
+    try {
+      const {jobs} = await request("/api/gpu/jobs");
+      if (ticket !== generation) return;
+      const selected = reset ? null : selector.value;
+      const options = jobs.map(j=>new Option(j.label+" · "+j.state.replaceAll("_"," ")+" · "+new Date(j.created*1000).toLocaleString(),j.id));
+      if (Array.from(selector.options).some((o,i)=>o.text!==options[i]?.text || o.value!==options[i]?.value) || options.length!==selector.length)
+        selector.replaceChildren(...options);
+      selector.hidden = !jobs.length;
+      if (jobs.some(j=>j.id===selected)) selector.value = selected;
+      if (!jobs.length) {
+        notice.textContent="No compute jobs yet. Ask Prime to run a GPU task with LAN or Full access.";
+        detail.replaceChildren();
+      } else {
+        const job=await request("/api/gpu/jobs?id="+encodeURIComponent(selector.value));
+        if (ticket!==generation) return;
+        notice.textContent="Private queue · "+jobs.length+" jobs · updated "+new Date().toLocaleTimeString();
+        render(job);
+      }
+    } catch(err) {
+      if (ticket===generation) notice.textContent="Worker unavailable. "+err.message;
+    } finally {
+      if (ticket===generation && dialog.open) timer=setTimeout(refresh,2500);
+    }
+  }
+  selector.onchange=()=>{detail.replaceChildren(); refresh();};
+  button.onclick=()=>{dialog.showModal(); notice.textContent="Checking worker…"; refresh(true);};
+  close.onclick=()=>dialog.close();
+  dialog.onclose=()=>{generation++; clearTimeout(timer); detail.replaceChildren();selector.replaceChildren();};
+}
+
+async function load(){const q=encodeURIComponent($("conversationSearch").value),archived=$("showArchived").checked?1:0;state=await request(`/api/state?q=${q}&archived=${archived}`);if(currentProject&&!projectById(currentProject))currentProject=null;const admin=state.identity?.role==="admin";$("openConsole").hidden=!admin;configureGpuJobs(state.gpuJobs);document.querySelector('[data-panel="admin"]').hidden=!admin;document.querySelector(".update-controls").hidden=!admin;$("addProvider").hidden=!admin;configureTaskPolicy();renderTelemetry(state.telemetry);renderConversations();renderUsage();renderSettings();const active=(state.sessions||[]).find(x=>x.id===currentSession);renderActiveConfig(active||null);if(active)applyTaskPolicy(active.taskPolicy||projectById(active.projectId)?.taskPolicy||defaultConversationPolicy());$("updated").textContent=`${state.identity?.user||"User"} · Updated ${new Date().toLocaleTimeString()}`}
 const refreshDashboardState=load;
 load=async function(){await refreshDashboardState();if(initialConversationRestored)return;initialConversationRestored=true;let saved="";try{saved=localStorage.getItem(`primeLastConversation:${state.identity?.user||""}`)||""}catch{}const session=(state.sessions||[]).find(row=>row.id===saved);if(session)await openConversation(session)};
 const openSavedConversation=openConversation;
@@ -215,7 +334,7 @@ function bindCollapsible(details,fallback=true){const key=details.dataset.collap
 function makeAdminCollapsible(box){let body=null;for(const node of [...box.children]){if(node.classList.contains("admin-section-head")){const title=node.querySelector(":scope > div"),name=title?.querySelector("strong")?.textContent||"section",key=`admin-${name.toLowerCase().replace(/[^a-z0-9]+/g,"-")}`,details=document.createElement("details"),summary=document.createElement("summary");details.className="collapsible-group";details.dataset.collapseKey=key;summary.append(title||document.createTextNode(name));body=document.createElement("div");body.className="collapsible-body";for(const action of [...node.children])if(action!==title)body.append(action);details.append(summary,body);box.insertBefore(details,node);node.remove();bindCollapsible(details,name==="System")}else if(body)body.append(node)}}
 async function reviewSkill(id,action,name){const destructive=["deny","remove"].includes(action);if(destructive&&!confirm(`${action==="deny"?"Deny":"Remove"} ${name}? Removed installs are retained in recovery storage.`))return;try{await request("/api/admin/skills",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,action,note:action==="deny"?"Not approved by administrator":""})});await loadAdmin();await loadSkills()}catch(error){alert(error.message)}}
 async function renderSkillAdmin(box){const heading=document.createElement("div");heading.className="admin-section-head";heading.innerHTML="<div><strong>Skills &amp; tools</strong><small>Approval queue, reviewed installs, and sandbox tool inventory</small></div>";box.append(heading);const data=await request("/api/admin/skills");for(const skill of data.skills){const row=document.createElement("div"),info=document.createElement("div"),actions=document.createElement("div");row.className="admin-card skill-admin-row";info.innerHTML='<strong></strong><small></small><p></p>';info.querySelector("strong").textContent=`${skill.name} · ${skill.owner}`;info.querySelector("small").textContent=`${skillStatusLabel(skill)} · ${skill.scope} · SHA-256 ${skill.sourceHash.slice(0,12)}`;info.querySelector("p").textContent=[skill.description,skill.credentialRequirements?.length?`Credentials requested: ${skill.credentialRequirements.map(r=>`${r.label} (${r.fields.map(f=>f.label).join(", ")})`).join("; ")}`:"",skill.permissions.length?`Access: ${skill.permissions.join(", ")}`:"No extra access",skill.dependencies.length?`Dependencies: ${skill.dependencies.join(", ")}`:"",skill.systemTools.length?`System tools: ${skill.systemTools.join(", ")}`:"",skill.reviewNote||""].filter(Boolean).join(" · ");actions.className="skill-admin-actions";const source=document.createElement("button");source.textContent="Download source";source.onclick=()=>open(`/api/admin/skills/source?id=${encodeURIComponent(skill.id)}`,"_blank");actions.append(source);const choices=skill.status==="pending"?[["approve","Approve"],["deny","Deny"]]:skill.status==="installed"?[["disable","Disable"],["remove","Remove"]]:skill.status==="disabled"?[["enable","Enable"],["remove","Remove"]]:[];for(const[action,label]of choices){const button=document.createElement("button");button.textContent=label;if(["deny","remove"].includes(action))button.className="danger";button.onclick=()=>reviewSkill(skill.id,action,skill.name);actions.append(button)}row.append(info,actions);box.append(row)}if(!data.skills.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="No skill requests.";box.append(empty)}const inventory=document.createElement("div");inventory.className="tool-inventory";for(const profile of data.toolProfiles){const card=document.createElement("div");card.className="admin-card";card.innerHTML='<div><strong></strong><small></small></div>';card.querySelector("strong").textContent=profile.profile;card.querySelector("small").textContent=profile.tools.join(" · ");inventory.append(card)}box.append(inventory)}
-async function loadAdmin(){const data=await request("/api/admin"),box=$("adminContent");box.replaceChildren();const systemHeading=document.createElement("div");systemHeading.className="admin-section-head";systemHeading.innerHTML="<div><strong>System</strong><small>Service health and storage</small></div>";box.append(systemHeading);const overview=document.createElement("div");overview.className="admin-card";overview.innerHTML=`<div><strong>Storage</strong><small>${bytes(data.disk.used)} used · ${bytes(data.disk.free)} free</small></div>`;box.append(overview);for(const[name,status]of Object.entries(data.services)){const row=document.createElement("div");row.className="admin-card service-row";row.innerHTML='<div><strong></strong><small class="status-pill"></small></div>';row.querySelector("strong").textContent=name;const badge=row.querySelector("small");badge.textContent=status;badge.classList.toggle("healthy",status==="active");if(["prime-web","openshell-gateway","vllm-nemotron35","llama-qwen38","vllm-qwen38"].includes(name)){const button=document.createElement("button");button.textContent="Restart";button.onclick=async()=>{if(confirm(`Restart ${name}? Active work may be interrupted.`)){await request("/api/admin/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service:name,confirm:name})});loadAdmin()}};row.append(button)}box.append(row)}const maintenanceHeading=document.createElement("div");maintenanceHeading.className="admin-section-head";maintenanceHeading.innerHTML="<div><strong>Maintenance</strong><small>Retention and trusted access</small></div>";box.append(maintenanceHeading);const retention=document.createElement("div");retention.className="admin-card retention-row";retention.innerHTML='<div><strong>Upload retention</strong><small>Remove uploads older than this many days</small></div><input aria-label="Upload retention days" type="number" min="1" max="365"><button>Apply</button>';retention.querySelector("input").value=data.uploads.retentionDays;retention.querySelector("button").onclick=async()=>{const days=+retention.querySelector("input").value;if(confirm(`Delete uploaded files older than ${days} days and keep this retention setting?`)){await request("/api/admin/retention",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({days,confirm:"delete-expired-uploads"})});loadAdmin();loadFiles()}};box.append(retention);const ca=document.createElement("a");ca.href=data.certificate.authorityDownload;ca.innerHTML="<strong>Private CA certificate</strong><small>Download for trusted HTTPS access</small>";ca.className="admin-card certificate-row";box.append(ca);await renderRoutingAdmin(box);await renderUserAdmin(box);makeAdminCollapsible(box)}
+async function loadAdmin(){const data=await request("/api/admin"),box=$("adminContent");box.replaceChildren();const systemHeading=document.createElement("div");systemHeading.className="admin-section-head";systemHeading.innerHTML="<div><strong>System</strong><small>Service health and storage</small></div>";box.append(systemHeading);const overview=document.createElement("div");overview.className="admin-card";overview.innerHTML=`<div><strong>Storage</strong><small>${bytes(data.disk.used)} used · ${bytes(data.disk.free)} free</small></div>`;box.append(overview);for(const[name,status]of Object.entries(data.services)){const row=document.createElement("div");row.className="admin-card service-row";row.innerHTML='<div><strong></strong><small class="status-pill"></small></div>';row.querySelector("strong").textContent=name;const badge=row.querySelector("small");badge.textContent=status;badge.classList.toggle("healthy",status==="active");if(["prime-web","openshell-gateway","vllm-nemotron35","llama-qwen38","vllm-qwen4","tensorfold-qwen4"].includes(name)){const button=document.createElement("button");button.textContent="Restart";button.onclick=async()=>{if(confirm(`Restart ${name}? Active work may be interrupted.`)){await request("/api/admin/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service:name,confirm:name})});loadAdmin()}};row.append(button)}box.append(row)}const maintenanceHeading=document.createElement("div");maintenanceHeading.className="admin-section-head";maintenanceHeading.innerHTML="<div><strong>Maintenance</strong><small>Retention and trusted access</small></div>";box.append(maintenanceHeading);const retention=document.createElement("div");retention.className="admin-card retention-row";retention.innerHTML='<div><strong>Upload retention</strong><small>Remove uploads older than this many days</small></div><input aria-label="Upload retention days" type="number" min="1" max="365"><button>Apply</button>';retention.querySelector("input").value=data.uploads.retentionDays;retention.querySelector("button").onclick=async()=>{const days=+retention.querySelector("input").value;if(confirm(`Delete uploaded files older than ${days} days and keep this retention setting?`)){await request("/api/admin/retention",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({days,confirm:"delete-expired-uploads"})});loadAdmin();loadFiles()}};box.append(retention);const ca=document.createElement("a");ca.href=data.certificate.authorityDownload;ca.innerHTML="<strong>Private CA certificate</strong><small>Download for trusted HTTPS access</small>";ca.className="admin-card certificate-row";box.append(ca);await renderRoutingAdmin(box);await renderUserAdmin(box);makeAdminCollapsible(box)}
 async function authUsers(payload=null){return request("/auth/admin/users",payload?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}:{})}
 function securePassword(title){return new Promise(resolve=>{const dialog=document.createElement("dialog"),form=document.createElement("form"),heading=document.createElement("h3"),input=document.createElement("input"),actions=document.createElement("div"),cancel=document.createElement("button"),submit=document.createElement("button");form.method="dialog";heading.textContent=title;input.type="password";input.minLength=12;input.maxLength=1024;input.required=true;input.autocomplete="new-password";input.placeholder="At least 12 characters";cancel.type="button";cancel.textContent="Cancel";cancel.onclick=()=>dialog.close("cancel");submit.type="submit";submit.textContent="Save password";actions.className="dialog-actions";actions.append(cancel,submit);form.append(heading,input,actions);dialog.append(form);dialog.addEventListener("close",()=>{const value=dialog.returnValue==="saved"?input.value:null;input.value="";dialog.remove();resolve(value)},{once:true});form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())dialog.close("saved")};document.body.append(dialog);dialog.showModal();input.focus()})}
 async function renderUserAdmin(box){const heading=document.createElement("div"),title=document.createElement("div"),add=document.createElement("button");heading.className="admin-section-head user-admin-head";title.innerHTML="<strong>WebUI users</strong><small>Accounts and isolated server data</small>";add.textContent="＋ Add user";add.onclick=async()=>{const username=prompt("New username (2–32 letters, numbers, . _ -)");if(!username)return;const password=await securePassword(`Initial password for ${username}`);if(!password)return;const role=confirm("Make this user an administrator?")?"admin":"user";try{await authUsers({action:"add",username,password,role});loadAdmin()}catch(error){alert(error.message)}};heading.append(title,add);box.append(heading);const data=await authUsers();for(const user of data.users){const row=document.createElement("div");row.className="admin-card user-row";const info=document.createElement("div");info.className="user-identity";info.innerHTML='<strong></strong><span class="role-badge"></span><span class="account-state"></span>';info.querySelector("strong").textContent=user.username;info.querySelector(".role-badge").textContent=user.role;info.querySelector(".account-state").textContent=user.enabled?"Enabled":"Disabled";info.querySelector(".account-state").classList.toggle("healthy",user.enabled);const actions=document.createElement("div");actions.className="user-actions";const reset=document.createElement("button");reset.textContent="Reset password";reset.onclick=async()=>{const password=await securePassword(`New password for ${user.username}`);if(password)try{await authUsers({action:"reset",username:user.username,password});alert("Password reset and existing sessions revoked.")}catch(error){alert(error.message)}};const change=document.createElement("button");change.textContent="Change role";change.onclick=async()=>{const role=prompt(`Role for ${user.username} (admin or user)`,user.role);if(!role)return;if(!["admin","user"].includes(role)){alert("Role must be admin or user.");return}try{await authUsers({action:"change",username:user.username,role,enabled:user.enabled});loadAdmin()}catch(error){alert(error.message)}};const toggle=document.createElement("button");toggle.textContent=user.enabled?"Disable account":"Enable account";toggle.onclick=async()=>{if(!confirm(`${user.enabled?"Disable":"Enable"} ${user.username}? Existing sessions will be revoked.`))return;try{await authUsers({action:"change",username:user.username,role:user.role,enabled:!user.enabled});loadAdmin()}catch(error){alert(error.message)}};const cache=document.createElement("button");cache.textContent="Clear server data";cache.onclick=async()=>{if(confirm(`Move all server-side chats, files, metadata, task logs, and usage records for ${user.username} to recovery storage?`))try{const result=await request("/api/admin/user-cache",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:user.username,confirm:`delete-cache-${user.username}`})});await authUsers({action:"revoke",username:user.username});alert(`Moved ${result.sessions} chats, ${result.files} files, ${result.logs} task logs, and ${result.usageRecords} usage records to recovery storage. Existing sessions were revoked.`)}catch(error){alert(error.message)}};const remove=document.createElement("button");remove.textContent="Delete user";remove.className="danger";remove.onclick=async()=>{if(!confirm(`Delete ${user.username} after moving all server data to recovery storage?`))return;try{await request("/api/admin/user-cache",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:user.username,confirm:`delete-cache-${user.username}`})});await authUsers({action:"delete",username:user.username});loadAdmin()}catch(error){alert(error.message)}};if(user.username===state.identity?.user){change.disabled=true;change.title="You cannot change your own administrator role";toggle.disabled=true;toggle.title="You cannot disable your current account";remove.disabled=true;remove.title="You cannot delete your current account"}if(user.username==="dbyte"){cache.disabled=true;cache.title="The initial administrator's legacy data is protected"}actions.append(reset,change,toggle,cache,remove);row.append(info,actions);box.append(row)}}
