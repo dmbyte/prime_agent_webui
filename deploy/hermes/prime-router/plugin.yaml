@@ -1,0 +1,6 @@
+name: prime-router
+version: "1.0.0"
+description: "Local Qwen routing with one-time Mac approval for independent public-task advice."
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
