@@ -12,8 +12,8 @@ implementation using adaptive reasoning effort on one resident model. Nemotron
 is disabled and retained for rollback on migrated systems. Use a checkout that
 includes `deploy/spark/vllm-qwen4/`. Earlier release tags use older models.
 
-**December 30 Spark configuration** runs Qwen4 35B A3B FP8
-(`96ea0a850`) under TensorFold with DFlash2, two execution slots, 262,144 tokens, FP8 KV
+**December 31 Spark configuration** runs Qwen4 35B A3B FP8
+(`96ea0a850`) under TensorFold with DFlash2, two execution slots, 524,288 tokens, FP8 KV
 and 16 GiB of prompt caching partitioned by Prime user. Follow the
 [TensorFold installation and recovery guide](deploy/spark/tensorfold-qwen4/README.md).
 The previous vLLM service is retained for rollback.
@@ -79,7 +79,7 @@ Validate the result before using it in another process.
 | Area | Previous dual-model configuration | This Qwen-only configuration |
 |---|---|---|
 | Resident local inference engines | Nemotron and Qwen | Qwen only; Nemotron artifacts retained for rollback |
-| Qwen context budget | 98,304 tokens in one slot | 262,144 tokens including output |
+| Qwen context budget | 98,304 tokens in one slot | 524,288 tokens including output in TensorFold and Hermes, 262,144 in Prime |
 | Qwen K/V cache | Q4 | FP8 KV and indexer cache with Qwen4 FP8 weights |
 | Routine vs complex work | Model selection and inter-model handoff | Agent-selected low/medium/extra-high local effort; approved cloud delegation |
 | Nontrivial code | Must route away from Nemotron to Qwen | Qwen is the local default; approved external models may also implement code |
@@ -147,8 +147,9 @@ before re-enabling both engines at the enlarged settings.
 
 ## What this branch includes
 
-- Qwen local defaults, agent-selected subtask effort and 256K context; the Qwen4
-  runtime uses FP8 weights and KV. The previous FP4 service is retained.
+- Qwen local defaults and agent-selected subtask effort. The Qwen4 runtime
+  uses FP8 weights and KV. TensorFold and Hermes use a 512K window. Prime
+  keeps its 256K client budget. The previous FP4 service is retained.
 - Account-bound, expiring no-training approval for external Codex inference;
   configured credentials alone do not permit private task routing.
 - A read-only console viewer for browser/KVM/SOL observations, and renewable
@@ -309,7 +310,7 @@ do not need Nemotron; existing installations retain its files for rollback.
 The current Spark recipe runs Prime tasks inside NVIDIA OpenShell with
 Qwen4 35B A3B FP8 as the default local model on a loopback-only endpoint.
 Nemotron 3.5 Lightning is retained but disabled to free memory for Qwen's
-256K context and KV allocation. Install the base WebUI first, then apply the model and
+512K context and KV allocation. Install the base WebUI first, then apply the model and
 OpenShell pieces. On Ubuntu 24.04 DGX Spark systems, the extra host
 prerequisites are Docker 28 or newer, `jq`, `acl`, and `rsync`.
 
@@ -430,10 +431,15 @@ full configuration. The main serving arguments are
 
 ```text
 serve /model --name qwen4-fp8 --host 0.0.0.0 --port 8000
---context 262144 --kv-cache fp8 --parallel 2 --max-tokens 8192
+--context 524288 --kv-cache fp8 --parallel 2 --max-tokens 8192
 --temperature 0.6 --top-p 0.95 --top-k 20 --backend cuda
 --prompt-cache-gib 16 --thinking --vision --vision-max-images 50 --drafter /dflash2
 ```
+
+The server defaults to 8,192 output tokens for requests without an explicit
+limit. [Hermes compression](deploy/hermes/README.md#long-conversations-on-the-spark)
+requests 16,384 for summaries. Prime retains its own 262,144-token client
+window and 8,192-token output budget.
 
 #### Previous Qwen4 service for rollback only
 

@@ -7,6 +7,57 @@ It offers ChatGPT for technical advice and Grok for social copy. These are
 topic preferences, not a measured accuracy ranking. Ordinary follow-ups
 stay with Qwen unless you explicitly ask for another review.
 
+## Long conversations on the Spark
+
+First verify that the [TensorFold service](../spark/tensorfold-qwen4/README.md)
+reports `max_model_len` of 524288 through the authenticated bridge. Both
+Hermes context settings include the output. The current build can target
+10,000 tokens for a summary. TensorFold defaults to 8,192 when a client
+omits the output budget, which can truncate a summary even with ample
+input space.
+
+Back up `~/.hermes/config.yaml` and merge these fields into the existing
+sections. Preserve the Spark endpoint, key environment reference, other
+auxiliary routes and plugin settings. Keep secrets outside the repository.
+
+```yaml
+model:
+  context_length: 524288
+providers:
+  spark:
+    context_length: 524288
+auxiliary:
+  compression:
+    provider: spark
+    model: qwen4-fp8
+    timeout: 600
+    no_progress_timeout: 180
+    extra_body:
+      max_tokens: 16384
+      chat_template_kwargs:
+        enable_thinking: false
+compression:
+  threshold: 0.75
+  prepare_ahead: false
+  progress_notices: true
+  hygiene_max_turn_hold_seconds: 300
+  hygiene_timeout_seconds: 180
+```
+
+The 75% trigger is 393,216 tokens. One on-demand summary replaces
+overlapping background preparation and turn-start compression. A message
+arriving during gateway compression can wait up to five minutes. The Mac
+bridge allows 630 seconds overall for an inference request. The Spark
+gateway still has a 300-second socket inactivity timeout. Normal replies
+retain their own reasoning and output controls.
+
+With the gateway idle, run `hermes gateway restart` and verify the active
+model and context. Use `/compress` in a disposable test chat to verify
+summary generation. If a session reports `finish_reason=length`, check
+the output allowance first. Wait for an in-flight summary before retrying.
+When reverting the Spark window, first reduce both client settings to
+the smaller value. The summary-specific allowance can stay in place.
+
 ## Using it
 
 | Start a message with | What happens |
